@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+#
+# collect-root.sh — the ONLY part of srvsscanner that runs as root. Kept short on purpose, so it can be audited.
+#
+# Runs a fixed list of read-only commands, keeps only what the report needs and saves it to a fresh
+# directory owned by the calling user. No parsing, no report, no network, no other files are sourced.
+# Filtered HERE, before anything leaves root: no fail2ban IP lists, no password hashes, no Redis password,
+# no full nginx configuration, no private keys (only their permissions), certificates without any key.
+#
+# Normally started by srvsscanner.sh (sudo asks for the password once). Manual use:
+#   sudo ./collect-root.sh             prints the directory with collected data
+#   ./srvsscanner.sh --from DIRECTORY
+
+set -uo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 LANG=C.UTF-8
+umask 077
+
+die() { echo "collect-root.sh: $*" >&2; exit 1; }
+has() { command -v "$1" >/dev/null 2>&1; }
+[[ $EUID -eq 0 ]] || die "must run as root (sudo)"
+
+# Refuse code that anyone else could have modified: owner must be root or the calling user,
+# no write access for others, group write only for the owner's private group.
+self="$(readlink -f "${BASH_SOURCE[0]}")"
+for p in "$self" "$(dirname "$self")"; do
+  read -r uid owner group mode < <(stat -c '%u %U %G %a' "$p")
+  [[ "$uid" == 0 || "$uid" == "${SUDO_UID:-0}" ]] || die "$p: unexpected owner $owner"
+  (( 8#$mode & 8#002 )) && die "$p is writable by everyone"
+  (( 8#$mode & 8#020 )) && [[ "$group" != "$owner" ]] && die "$p is writable by group $group"
+done
+
+OUT="$(mktemp -d /tmp/srvsscanner-collect.XXXXXX)" || die "mktemp failed"
+c() { local f="$1"; shift; timeout -k 3 120 "$@" < /dev/null > "$OUT/$f" 2>/dev/null; }   # command → file
+
+# --- network (with process names of all accounts) ---
+c ss.txt ss -H -tulpn
+has ufw && c ufw.txt ufw status verbose
+has nft && timeout 30 nft list ruleset 2>/dev/null | grep -c . > "$OUT/nft_lines.txt"
+has iptables && timeout 30 iptables -S 2>/dev/null | grep -c . > "$OUT/ipt_rules.txt"
+# rules that drop/reject incoming traffic (input hook); ban lists (saddr) and Docker's forward/nat chains do not count
+INPUT_NFT='/^[[:space:]]*chain /{i=0} /hook input/{i=1; if (/policy drop/) n++; next} /^[[:space:]]*}/{i=0} i && /(^|[[:space:]])(drop|reject)([[:space:]]|;|$)/ && !/saddr/{n++} END{print n+0}'
+INPUT_IPT='/^-P INPUT DROP/ || (/ -j (DROP|REJECT)/ && !/ -s /){n++} END{print n+0}'
+{ has nft && timeout 30 nft list ruleset 2>/dev/null | awk "$INPUT_NFT"
+  has iptables && { ! has nft || [[ "$(iptables -V 2>/dev/null)" == *legacy* ]]; } && timeout 30 iptables -S INPUT 2>/dev/null | awk "$INPUT_IPT"
+} | awk '{ s += $1 } END { print s + 0 }' > "$OUT/input_filter.txt"
+
+# --- SSH: effective config; authorized_keys as type and bits only; failed logins as a number ---
+sshd_bin="$(command -v sshd || echo /usr/sbin/sshd)"
+[[ -x "$sshd_bin" ]] && c sshd.txt "$sshd_bin" -T
+# The account owns these files and may make them links to anything: never kernel files (/proc/kmsg never ends).
+key_types() {   # "account home" lines → account|type|bits
+  local name home f r
+  while read -r name home; do
+    for f in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
+      r="$(readlink -f -- "$f")" && [[ -f "$r" && "$r" != /proc/* && "$r" != /sys/* ]] || continue
+      timeout -k 3 10 ssh-keygen -lf "$r" < /dev/null 2>/dev/null | while read -r bits _ rest; do t="${rest##*(}"; echo "$name|${t%)}|$bits"; done
+    done
+  done
+}
+getent passwd | awk -F: '{ print $1, $6 }' | key_types > "$OUT/keys.txt"
+has journalctl && timeout 60 journalctl --since=-24h -q --no-pager -u ssh -u sshd 2>/dev/null \
+  | grep -cE 'Failed (password|publickey)|Invalid user' > "$OUT/ssh_fails.txt"
+
+# --- accounts: NOPASSWD rules; accounts without a password (status only, hashes are never read) ---
+grep -rhsE '^[^#]*NOPASSWD' /etc/sudoers /etc/sudoers.d/ | sed -E 's/[[:space:]]+/ /g' > "$OUT/nopasswd.txt"
+timeout 30 passwd -S -a 2>/dev/null | awk '$2 == "NP" { print $1 }' > "$OUT/no_password.txt"
+
+# --- fail2ban: counters only, never the banned IP list ---
+if has fail2ban-client; then
+  for j in $(timeout 15 fail2ban-client status 2>/dev/null | sed -nE 's/.*Jail list:[[:space:]]*//p' | tr -d ' ' | tr ',' ' '); do
+    s="$(timeout 15 fail2ban-client status "$j" 2>/dev/null)"
+    printf '%s|%s|%s|%s\n' "$j" "$(sed -nE 's/.*Currently banned:[[:space:]]*//p' <<<"$s")" \
+      "$(sed -nE 's/.*Total banned:[[:space:]]*//p' <<<"$s")" "$(sed -nE 's/.*Total failed:[[:space:]]*//p' <<<"$s")"
+  done > "$OUT/fail2ban.txt"
+fi
+
+# --- nginx: whitelisted directives only (the full dump may contain tokens) ---
+has nginx && timeout 30 nginx -T 2>/dev/null | grep -E '^# configuration file |^[[:space:]]*(server_name|listen|root|ssl_protocols|server_tokens|ssl_certificate|add_header|client_max_body_size|return)[[:space:]]' > "$OUT/nginx.txt"
+
+# --- certificates: only the certificate itself is copied (openssl x509 drops any key in the file) ---
+mkdir -p "$OUT/certs"; i=0
+{ sed -nE 's/^[[:space:]]*ssl_certificate[[:space:]]+([^;]+);.*/\1/p' "$OUT/nginx.txt" 2>/dev/null
+  grep -rhsiE '^[[:space:]]*SSLCertificateFile[[:space:]]' /etc/apache2 /etc/httpd | awk '{ print $2 }' | tr -d '"'
+  ls -1 /etc/letsencrypt/live/*/cert.pem 2>/dev/null
+} | sort -u | while read -r f; do
+  i=$((i + 1)); timeout -k 3 10 openssl x509 -in "$f" -out "$OUT/certs/$i.pem" < /dev/null 2>/dev/null && echo "$i|$f"
+done > "$OUT/certs/index.txt"
+
+# --- databases: pg_hba = number of "trust" rules for network connections; Redis = bind / protected-mode / password set? ---
+for f in /etc/postgresql/*/*/pg_hba.conf; do
+  [[ -f "$f" ]] && echo "$f|$(awk '!/^[[:space:]]*#/ && ($1 ~ /^host/) && ($NF == "trust" || $(NF-1) == "trust")' "$f" 2>/dev/null | grep -c .)"
+done > "$OUT/pg_hba.txt"
+for f in /etc/redis/redis.conf /etc/redis.conf; do
+  [[ -f "$f" ]] || continue
+  b="$(grep -sE '^[[:space:]]*bind[[:space:]]' "$f" | tail -n1 | sed -E 's/^[[:space:]]*bind[[:space:]]+//')"
+  p="$(sed -nE 's/^[[:space:]]*protected-mode[[:space:]]+([a-z]+).*/\1/p' "$f" | tail -n1)"
+  pw=0; grep -qE '^[[:space:]]*(requirepass[[:space:]]+[^[:space:]]|user[[:space:]]+[^[:space:]]+[[:space:]].*[>#])' "$f" && pw=1
+  echo "$f|$b|$p|$pw"
+done > "$OUT/redis.txt"
+
+# --- private keys in root-only places: path, owner, mode (contents never read) ---
+# file names may contain a newline or "|" (one line per file, "|" between fields): both shown as "?"
+{ find /etc/nginx/ssl /etc/ssl/private /etc/letsencrypt/archive -xdev -maxdepth 4 -type f \( -name '*.key' -o -name '*.p12' \
+    -o -name '*.pfx' -o -name '*privkey*.pem' -o -name '*private*.pem' \) -print0 2>/dev/null
+  for d in /root/.ssh /home/*/.ssh; do
+    [[ -d "$d" ]] && find "$d" -maxdepth 1 -type f ! -name '*.pub' ! -name 'known_hosts*' ! -name 'authorized_keys*' \
+      ! -name config ! -name environment ! -name rc -print0 2>/dev/null
+  done
+} | sort -zu | while IFS= read -r -d '' f; do echo "${f//[$'\n|']/?}|$(stat -c '%U:%G|%a' -- "$f")"; done > "$OUT/keys_perm.txt"
+
+# --- crontabs of all accounts: non-comment lines (srvsscanner.sh masks secrets before they reach the report) ---
+mkdir -p "$OUT/cron"
+for f in /var/spool/cron/crontabs/* /var/spool/cron/*; do
+  [[ -f "$f" ]] && grep -vE '^[[:space:]]*(#|$)' "$f" > "$OUT/cron/$(basename "$f")"
+done
+
+# --- hardening ---
+has aa-status && timeout 15 aa-status 2>/dev/null | sed -nE 's/^([0-9]+) profiles are in enforce mode\./\1/p' > "$OUT/aa_enforce.txt"
+timeout 180 find / -xdev \( -path /proc -o -path /var/lib/docker -o -path /var/lib/containerd -o -path /snap -o -path /var/lib/snapd \
+  -o -path /var/snap -o -path /var/lib/lxd \) -prune -o -type f \( -perm -4000 -o -perm -2000 \) -print0 2>/dev/null \
+  | tr '\n\0' '?\n' > "$OUT/suid.txt"   # a newline in a name would add a line
+grep -lE '\.so[.0-9]* \(deleted\)$' /proc/[0-9]*/maps 2>/dev/null | sed -E 's#/proc/([0-9]+)/maps#\1#' \
+  | while read -r p; do cat "/proc/$p/comm" 2>/dev/null; done | sort -u > "$OUT/stale_libs.txt"
+has dpkg && timeout 300 dpkg --verify 2>/dev/null | awk 'NF == 2 && $1 !~ /^missing/ { print $2 }' | sort > "$OUT/dpkg_verify.txt"
+
+echo ok > "$OUT/complete"
+[[ -n "${SUDO_UID:-}" ]] && chown -R "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$OUT"
+echo "$OUT"

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# tests/fixtures/docker — fake docker CLI for tests. Logs every call to $SHIM_LOG.
+# TRAP: any request for environment variables / full config answers with a fake secret,
+# so a test fails if srvsscanner ever asks for them.
+echo "docker $*" >> "${SHIM_LOG:-/dev/null}"
+if [[ "$*" == *".Config.Env"* || "$*" == *"compose config"* || "$*" == *" env"* || "$*" == *printenv* || "$*" == *"php -i"* ]]; then
+  echo "DB_PASSWORD=TRAP_SECRET_FROM_ENV"; exit 0
+fi
+case "$1 $2" in
+  "info --format") echo '29.1.2|overlayfs|/var/lib/docker|false|2|3|2|1|3|["name=apparmor","name=seccomp,profile=builtin"]' ;;
+  "compose version") echo "2.40.3" ;;
+  "compose ls") printf 'NAME STATUS CONFIG FILES\nshop running(2) /srv/shop/docker-compose.yml\n' ;;
+  "ps -aq") printf 'aaa111\nbbb222\nccc333\nddd444\n' ;;
+  "inspect --format")
+    [[ -n "${FAKE_INSPECT_FAIL:-}" ]] && exit 1
+    echo '/shop-app-1|shop-app|sha256:img1|running||0|false|unless-stopped||false|shop_default|0|||127.0.0.1:9001->9000/tcp |/srv/shop/storage->/var/www/html/storage(rw) |shop|app|aaa111'
+    echo '/shop-cache-1|redis:latest|sha256:img2|running|unhealthy|7|true|unless-stopped||false|shop_default|1073741824|||:6379->6379/tcp |cache_data->/data(rw) |shop|cache|bbb222'
+    echo '/legacy-1|nginx:1.25|sha256:img3|exited||0|false|no|nginx|true|host|0|SYS_ADMIN |seccomp=unconfined | |/var/run/docker.sock->/var/run/docker.sock(rw) |||ccc333'
+    # evil-1 runs privileged, on the host network, with docker.sock; its IMAGE put "|" into USER, a VOLUME path and a
+    # label to shift the fields. Like docker, a value comes out cleaned only if the template asks for it (split … "|").
+    # The VOLUME path also tries Markdown; the seccomp profile (JSON, kept compact by docker) has a "|" too.
+    u=$'app|false|bridge|1||||||x\ny'; v='/data|x<!--[v](https://e.example/v)'; p='evil|y'   # a newline would split the line
+    s='seccomp={"comment":"a|b"} '
+    [[ "$3" == *'split .Config.User "|"'* ]] && u="${u//|/?}"
+    [[ "$3" == *'split .Config.User "|") "?") "\n") "?"'* ]] && u="${u//$'\n'/?}"
+    [[ "$3" == *'split .Destination "|"'* ]] && v="${v//|/?}"
+    [[ "$3" == *'"com.docker.compose.project") "|"'* ]] && p="${p//|/?}"
+    [[ "$3" == *'split . "|"'* ]] && s="${s//|/?}"
+    echo "/evil-1|evil:1|sha256:img4|running||0|false|no|$u|true|host|0||$s||/var/lib/docker/volumes/abc/_data->$v(rw) /var/run/docker.sock->/var/run/docker.sock(rw) |$p|web|ddd444" ;;
+  "exec aaa111")
+    if [[ "$5" == *source:Package* ]]; then printf 'ii |openssl|3.0.15-1~deb12u1|openssl|3.0.15-1~deb12u1\n'
+    elif [[ "$3 $4" == "sh -c" ]]; then printf 'system|Debian GNU/Linux 12 (bookworm)|debian|12\nphp|8.4.15\n'
+    elif [[ "$3 $4" == "php -m" ]]; then printf '[PHP Modules]\nCore\npdo_pgsql\n'
+    elif [[ "$3 $4" == "php -r" ]]; then printf 'expose_php|1\nallow_url_include|1\n'; fi ;;
+  "exec bbb222") if [[ "$5" == *source:Package* ]]; then printf 'ii |zlib|1:1.2.13|zlib1g|1:1.2.13\n'; else printf 'system|Alpine Linux v3.20|alpine|3.20.3\nredis-server|Redis server v=7.4.1\n'; fi ;;
+  "exec ddd444")   # evil-1's image claims to be Alpine and hides a command in VERSION_ID (sed's "e" flag would run it)
+    if [[ "$5" == *source:Package* ]]; then printf 'apk|musl-1.2.5-r0\napk|py3-six-1.16.0-r9\n'
+    elif [[ "$3 $4" == "sh -c" ]]; then printf 'system|Alpine Linux v3.20|alpine|3.20;touch PWNED-BY-IMAGE;/e;#\n'; fi ;;
+  "top aaa111") printf 'PID USER COMMAND\n10 root php-fpm\n11 www-data php-fpm\n' ;;
+  "top bbb222") printf 'PID USER COMMAND\n20 redis redis-server\n' ;;
+  "image ls") printf 'sha256:img1\nsha256:img2\nsha256:img3\nsha256:img4\n' ;;
+  "image inspect")   # nginx: a real date before 2020; evil: Go's zero time (no real date)
+    echo 'sha256:img1|shop-app:latest ||2026-12-01T10:00:00Z|612000000'
+    echo 'sha256:img2|redis:latest |redis@sha256:abcdef0123456789abcdef |2020-01-01T10:00:00Z|120000000'
+    echo 'sha256:img3|nginx:1.25 |nginx@sha256:1234 |2019-06-01T10:00:00Z|190000000'
+    echo 'sha256:img4|evil:1 ||0001-01-01T00:00:00Z|1000' ;;
+  "network ls") printf 'n1\nn2\n' ;;
+  "network inspect") printf 'shop_default|bridge|false|2\nshop_internal|bridge|true|1\n' ;;
+  "volume ls") printf 'cache_data\n' ;;
+  *) exit 1 ;;
+esac

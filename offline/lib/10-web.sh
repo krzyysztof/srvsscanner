@@ -1,0 +1,108 @@
+# lib/10-web.sh — section 10: nginx, Apache, TLS certificates.
+# Part of srvsscanner.sh (sourced by it, runs as the calling user). No user-facing texts here: see lang/.
+
+# --- 10. Web & TLS ----------------------------------------------------------------------------------
+
+web_apache() {   # Apache: selected directives and checks — never the full configuration
+  local bin conf f
+  if has apache2; then bin=apache2; conf=/etc/apache2; elif has httpd; then bin=httpd; conf=/etc/httpd; else return 1; fi
+  out ""; out "Apache: \`$($bin -v 2>/dev/null | head -n1)\`"
+  local files=()
+  for f in "$conf"/apache2.conf "$conf"/conf/httpd.conf "$conf"/ports.conf "$conf"/conf-enabled/*.conf \
+           "$conf"/sites-enabled/* "$conf"/mods-enabled/*.conf "$conf"/conf.d/*.conf; do
+    [[ -r "$f" && -f "$f" ]] && files+=("$f")
+  done
+  ((${#files[@]})) || { skipped sk_cfg_access Apache; return 0; }
+  local cfg="$TMPD/apache-cfg.txt"
+  for f in "${files[@]}"; do awk -v f="$f" '{ sub(/^[[:space:]]+/, "") } !/^(#|$)/ { print f ": " $0 }' "$f"; done > "$cfg"
+  h3 "$(m h3_directives Apache)"
+  grep -iE ': (ServerName|ServerAlias|Listen|<VirtualHost|DocumentRoot|ServerTokens|ServerSignature|TraceEnable|SSLEngine|SSLProtocol|SSLCertificateFile|Options)[[:space:]>]|: Header[[:space:]]+(always[[:space:]]+)?(set|append)[[:space:]]+(Strict-Transport-Security|X-Frame-Options|X-Content-Type-Options|Content-Security-Policy|Referrer-Policy)' "$cfg" | block
+  local v
+  v="$(grep -ioE ': ServerTokens[[:space:]]+[A-Za-z]+' "$cfg" | tail -n1 | awk '{ print $NF }')"
+  [[ "${v,,}" == prod ]] || finding INFO f_ap_tokens "${v:-Full}"
+  v="$(grep -ioE ': ServerSignature[[:space:]]+[A-Za-z]+' "$cfg" | tail -n1 | awk '{ print $NF }')"
+  [[ "${v,,}" == off ]] || finding INFO f_ap_signature "${v:-On}"
+  grep -qiE ': TraceEnable[[:space:]]+Off' "$cfg" || finding INFO f_ap_trace
+  grep -qiE ': Options[^#]*[[:space:]+]Indexes' "$cfg" && finding WARN f_ap_indexes
+  grep -iE ': SSLProtocol' "$cfg" | grep -qE '[[:space:]+](SSLv3|TLSv1|TLSv1\.1)([[:space:]]|$)' && finding WARN f_old_tls Apache
+  [[ -e "$conf/mods-enabled/info.load" ]] && finding WARN f_ap_info
+  [[ -e "$conf/mods-enabled/status.load" ]] && finding INFO f_ap_status
+  if grep -qiE ': SSLEngine[[:space:]]+on' "$cfg"; then
+    grep -qiE ': Header.*Strict-Transport-Security' "$cfg" || finding WARN f_no_hsts Apache
+    grep -qiE ': Header.*(X-Frame-Options|frame-ancestors)' "$cfg" || finding WARN f_no_xfo Apache
+    grep -qiE ': Header.*X-Content-Type-Options' "$cfg" || finding WARN f_no_xcto Apache
+  fi
+  local r
+  while read -r r; do r="${r//\"/}"; [[ -d "$r" ]] && WEBROOTS+=("$r"); done \
+    < <(sed -nE 's/^[^:]*: DocumentRoot[[:space:]]+(.*)$/\1/Ip' "$cfg" | sort -u)
+  sed -nE 's/^[^:]*: SSLCertificateFile[[:space:]]+(.*)$/\1/Ip' "$cfg" | tr -d '"' >> "$TMPD/certs.txt"
+  sed -nE 's/^[^:]*: Server(Name|Alias)[[:space:]]+(.*)$/\2/Ip' "$cfg" | tr ' ' '\n' | grep -E '\.' >> "$DOMAINS"
+  return 0
+}
+
+web_nginx() {   # nginx: selected directives from nginx -T — never the full dump (it may contain tokens)
+  has nginx || return 1
+  out "nginx: \`$(nginx -v 2>&1 | head -n1)\`"
+  needs_root nr_nginx || return 0
+  cf nginx.txt && cp "$C/nginx.txt" "$TMPD/nginx.txt"   # already reduced to whitelisted directives by the collector
+  [[ -s "$TMPD/nginx.txt" ]] || { finding WARN f_nginx_t_fail; return 0; }
+  h3 "$(m h3_directives nginx)"
+  awk '
+    /^# configuration file / { f = $4; sub(/:$/, "", f); next }
+    /^[[:space:]]*(server_name|listen|root|ssl_protocols|server_tokens|ssl_certificate|add_header|client_max_body_size|return)[[:space:]]/ {
+      if (f != last) { print "# " f; last = f }
+      sub(/^[[:space:]]+/, "  "); print
+    }' "$TMPD/nginx.txt" | block
+  local cfg="$TMPD/nginx-cfg.txt" r
+  grep -vE '^[[:space:]]*#' "$TMPD/nginx.txt" > "$cfg"
+  grep -qE '^[[:space:]]*server_tokens[[:space:]]+off' "$cfg" || finding INFO f_nginx_tokens
+  grep -E '^[[:space:]]*ssl_protocols' "$cfg" | grep -qE 'SSLv|TLSv1([^.]|$)|TLSv1\.1' && finding WARN f_old_tls nginx
+  if grep -qE '^[[:space:]]*listen[[:space:]].*(443|ssl)' "$cfg"; then
+    grep -qiE 'add_header[[:space:]]+Strict-Transport-Security' "$cfg" || finding WARN f_no_hsts nginx
+    grep -qiE 'add_header[[:space:]]+(X-Frame-Options|Content-Security-Policy[[:space:]].*frame-ancestors)' "$cfg" || finding WARN f_no_xfo nginx
+    grep -qiE 'add_header[[:space:]]+X-Content-Type-Options' "$cfg" || finding WARN f_no_xcto nginx
+    out "_$(m note_headers)_"
+  fi
+  while read -r r; do [[ -d "$r" ]] && WEBROOTS+=("$r"); done \
+    < <(sed -nE 's/^[[:space:]]*root[[:space:]]+([^;]+);.*/\1/p' "$cfg" | sort -u)
+  sed -nE 's/^[[:space:]]*ssl_certificate[[:space:]]+([^;]+);.*/\1/p' "$cfg" >> "$TMPD/certs.txt"
+  sed -nE 's/^[[:space:]]*server_name[[:space:]]+([^;]+);.*/\1/p' "$cfg" | tr ' ' '\n' | grep -E '\.' >> "$DOMAINS"
+  return 0
+}
+
+section_web() {
+  h2 "$(m s_web)"
+  : > "$TMPD/certs.txt"
+  local found=0
+  web_nginx && found=1
+  web_apache && found=1
+  ((found)) || out "$(m no_webserver)"
+
+  # list: pem-to-read|path-to-show (collector copies certificates from root-only places)
+  : > "$TMPD/certlist.txt"
+  if cf certs/index.txt; then
+    while IFS='|' read -r i f; do echo "$C/certs/$i.pem|$f"; done < "$C/certs/index.txt" >> "$TMPD/certlist.txt"
+  else
+    sort -u "$TMPD/certs.txt" | while read -r f; do echo "$f|$f"; done >> "$TMPD/certlist.txt"
+  fi
+  [[ -s "$TMPD/certlist.txt" ]] || return 0
+  h3 "$(m h3_certs)"
+  header "$(m h_file)" "CN / SAN" "$(m h_issuer)" "$(m h_valid_until)" "$(m h_days)" "$(m h_key)"
+  local f show cn san iss end days key
+  while IFS='|' read -r f show; do
+    [[ -r "$f" ]] || { row "$show" "$(m no_access)" "" "" "" ""; continue; }
+    cn="$(openssl x509 -in "$f" -noout -subject -nameopt multiline 2>/dev/null | sed -nE 's/^[[:space:]]*commonName[[:space:]]*= //p')"
+    san="$(openssl x509 -in "$f" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | sed -E 's/DNS://g; s/^[[:space:]]+//' | paste -sd' ')"
+    iss="$(openssl x509 -in "$f" -noout -issuer -nameopt multiline 2>/dev/null | sed -nE 's/^[[:space:]]*(organizationName|commonName)[[:space:]]*= //p' | paste -sd' ')"
+    end="$(openssl x509 -in "$f" -noout -enddate 2>/dev/null | cut -d= -f2)"
+    key="$(openssl x509 -in "$f" -noout -text 2>/dev/null | sed -nE 's/^[[:space:]]*Public Key Algorithm: //p; s/^[[:space:]]*Public-Key: \((.*)\)/\1/p' | paste -sd' ')"
+    days="$(days_until "$end")"
+    printf '%s\n' "$cn" ${san//,/ } >> "$DOMAINS"
+    row "$show" "$cn${san:+ / $san}" "$iss" "$end" "${days:-?}" "$key"
+    [[ -n "$days" ]] || continue
+    if (( days < 0 )); then finding CRIT f_cert_expired "$cn" "$end"
+    elif (( days < CERT_CRIT_DAYS )); then finding CRIT f_cert_soon "$cn" "$days"
+    elif (( days < CERT_WARN_DAYS )); then finding WARN f_cert_soon "$cn" "$days"
+    else finding OK f_cert_ok "$cn" "$days"; fi
+  done < "$TMPD/certlist.txt"
+}

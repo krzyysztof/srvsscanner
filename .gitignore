@@ -1,0 +1,27 @@
+# Reports / raporty (contain software versions — never publish)
+srvsscanner-reports/
+srvsscanner-raporty/
+report-*.md
+raport-*.md
+
+# Working notes / notatki robocze
+PLAN.md
+POMYSLY.md
+
+# Online version — work in progress / w przygotowaniu
+online/*
+!online/.gitkeep
+
+# Secrets, just in case / sekrety na wszelki wypadek
+.env
+.env.*
+*.key
+*.pem
+
+# Python, editors, OS
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+*.swp
+.DS_Store

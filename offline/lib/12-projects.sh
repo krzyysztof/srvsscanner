@@ -1,0 +1,218 @@
+# lib/12-projects.sh — section 12: git, lockfiles, .env and key permissions.
+# Part of srvsscanner.sh (sourced by it, runs as the calling user). No user-facing texts here: see lang/.
+
+# --- 12. Projects -----------------------------------------------------------------------------------
+
+# --- git: never run inside a repository that another account can change ------------------------------
+# A repository's own config can make git run commands (core.fsmonitor, filters, hooks) — that is why git refuses
+# repositories of other owners (CVE-2022-24765). So branch, commit and origin are read from .git as plain text,
+# which runs nothing. Git itself runs only where nothing it takes configuration from can be changed by another
+# account, and even there with fsmonitor and hooks switched off.
+
+declare -gA GROUP_PRIVATE=()   # cache "gid:uid" → 1/0
+
+group_private() {   # GID UID → true if no account other than UID can be in group GID (Ubuntu: umask 002, private groups)
+  local key="$1:$2" name mem ok=1
+  if [[ -z "${GROUP_PRIVATE[$key]:-}" ]]; then
+    name="$(getent passwd "$2" | cut -d: -f1)"
+    mem="$(getent group "$1" | cut -d: -f4)"
+    [[ -n "$name" && ( -z "$mem" || "$mem" == "$name" ) ]] || ok=0
+    getent passwd | awk -F: -v g="$1" -v u="$2" '$4 == g && $3 != u { f = 1 } END { exit !f }' && ok=0
+    GROUP_PRIVATE[$key]=$ok
+  fi
+  (( GROUP_PRIVATE[$key] ))
+}
+
+only_owner_writes() {   # PATH → owned by us or root, and no other account can write to it
+  local uid gid mode
+  read -r uid gid mode < <(stat -c '%u %g %a' -- "$1" 2>/dev/null) || return 1
+  [[ "$uid" == "$EUID" || "$uid" == 0 ]] || return 1
+  (( 8#$mode & 8#002 )) && return 1
+  if (( 8#$mode & 8#020 )); then group_private "$gid" "$uid" || return 1; fi
+  return 0
+}
+
+git_trusted() {   # DIR → git may run here: work tree, .git and .git/config writable only by their owner (us or root)
+  local g="$1/.git" p
+  [[ -d "$g" && ! -L "$g" && -f "$g/config" && ! -L "$g/config" ]] || return 1
+  for p in "$1" "$g" "$g/config"; do only_owner_writes "$p" || return 1; done
+  ! grep -qiE '^[[:space:]]*\[[[:space:]]*include' "$g/config"   # [include]/[includeIf] would pull in another file
+}
+
+# git in a trusted repository: no fsmonitor, hooks, signature checks, lazy fetch or index writes
+git_safe() {
+  local d="$1"; shift
+  GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0 timeout 15 git -C "$d" \
+    -c safe.directory="$(readlink -f -- "$d")" -c core.fsmonitor=false -c core.hooksPath=/dev/null \
+    -c log.showSignature=false "$@" < /dev/null 2>/dev/null
+}
+
+read_small() { [[ -f "$1" && ! -L "$1" ]] && head -c "${2:-4096}" -- "$1" 2>/dev/null; }   # regular file, size-capped
+
+git_text() {   # DIR → branch|commit|origin read from the files in .git (plain text: runs nothing)
+  local d="$1" gd="$1/.git" common hd ref br="" sha="" url=""
+  if [[ -f "$gd" ]]; then   # submodule / linked work tree: ".git" is a file "gitdir: PATH"
+    gd="$(read_small "$gd" | sed -nE '1s/^gitdir:[[:space:]]*//p')"
+    [[ -n "$gd" ]] || return 0
+    [[ "$gd" == /* ]] || gd="$d/$gd"
+  fi
+  common="$gd"   # refs and config of a linked work tree live in the common directory
+  if [[ -f "$gd/commondir" ]]; then common="$(read_small "$gd/commondir" | head -n1)"; [[ "$common" == /* ]] || common="$gd/$common"; fi
+  hd="$(read_small "$gd/HEAD" | head -n1)"
+  if [[ "$hd" =~ ^ref:\ (refs/heads/([A-Za-z0-9._/@+-]+))$ && "$hd" != *..* ]]; then
+    ref="${BASH_REMATCH[1]}"; br="${BASH_REMATCH[2]}"
+    sha="$(read_small "$common/$ref" 128 | head -n1)"
+    [[ -n "$sha" ]] || sha="$(read_small "$common/packed-refs" 4194304 | awk -v r="$ref" '$2 == r { print $1; exit }')"
+  elif [[ "$hd" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+    br="HEAD"; sha="$hd"   # detached, shown the way git rev-parse --abbrev-ref shows it
+  fi
+  [[ "$br" == .invalid ]] && br=""   # reftable repositories keep a placeholder HEAD
+  if [[ "$sha" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then sha="${sha:0:7}"; else sha=""; fi
+  url="$(read_small "$common/config" 65536 | awk '
+    /^[[:space:]]*\[/ { o = ($0 ~ /^[[:space:]]*\[[[:space:]]*[Rr][Ee][Mm][Oo][Tt][Ee][[:space:]]+"origin"[[:space:]]*\]/); next }
+    o && tolower($0) ~ /^[[:space:]]*url[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); gsub(/^"|"$/, ""); print; exit }')"
+  printf '%s|%s|%s\n' "$br" "$sha" "$url"
+}
+
+# Lockfile parser: S|prod|dev, D|name|version (direct), A|name|version|prod/dev (all)
+PY_LOCK='
+import json, os, sys
+path = sys.argv[1]; name = os.path.basename(path); base = os.path.dirname(path)
+def load(p):
+    try:
+        with open(p, encoding="utf-8") as f: return json.load(f)
+    except Exception: return {}
+data = load(path); allp = []; direct = []
+if name == "composer.lock":
+    for p in data.get("packages", []) or []: allp.append((p.get("name", ""), p.get("version", ""), "prod"))
+    for p in data.get("packages-dev", []) or []: allp.append((p.get("name", ""), p.get("version", ""), "dev"))
+    ver = {n: v for n, v, _ in allp}
+    req = load(os.path.join(base, "composer.json")).get("require", {}) or {}
+    for n in sorted(req):
+        direct.append((n, ver[n]) if n in ver else (n, str(req[n]) + " *"))
+elif name == "package-lock.json":
+    pk = data.get("packages")
+    if isinstance(pk, dict):
+        for k, v in pk.items():
+            if k: allp.append((k.split("node_modules/")[-1], v.get("version", ""), "dev" if v.get("dev") else "prod"))
+        for n in sorted((pk.get("", {}) or {}).get("dependencies", {}) or {}):
+            direct.append((n, (pk.get("node_modules/" + n, {}) or {}).get("version", "?")))
+    else:
+        def walk(d):
+            for n, v in (d or {}).items():
+                allp.append((n, v.get("version", ""), "dev" if v.get("dev") else "prod")); walk(v.get("dependencies"))
+        walk(data.get("dependencies"))
+        ver = {n: v for n, v, _ in allp}
+        for n in sorted(load(os.path.join(base, "package.json")).get("dependencies", {}) or {}):
+            direct.append((n, ver.get(n, "?")))
+print("S|%d|%d" % (sum(1 for x in allp if x[2] == "prod"), sum(1 for x in allp if x[2] == "dev")))
+for n, v in direct: print("D|%s|%s" % (n, v))
+for n, v, t in sorted(set(allp)): print("A|%s|%s|%s" % (n, v, t))
+'
+
+section_projects() {
+  h2 "$(m s_projects)"
+  local k
+  for k in $SEARCH_DIRS; do [[ -d "$k" ]] && ROOTS+=("$k"); done
+  ((${#ROOTS[@]})) || { out "$(m no_dirs "$SEARCH_DIRS")"; return; }
+  out "$(m dirs_searched "${ROOTS[*]}")"
+  [[ -n "$C" ]] || out "_$(m note_dirs_nosudo)_"
+  local prune=( \( -name node_modules -o -name vendor -o -name .cache -o -name __pycache__ \) -prune -o )
+
+  h3 "$(m h3_git)"
+  local repos=() g d br co dt ch r st tb tc tu untrusted=0
+  mapfile -t repos < <(find "${ROOTS[@]}" -xdev -maxdepth 6 "${prune[@]}" -name .git -print 2>/dev/null | sort)
+  if ((${#repos[@]} == 0)); then out "$(m none)"
+  else
+    header "$(m h_directory)" "$(m h_branch)" "Commit" "$(m h_date)" "$(m h_changed)" "origin"
+    for g in "${repos[@]}"; do
+      d="${g%/.git}"; br=""; co=""; dt=""; ch=""; r=""
+      if ! has git; then :
+      elif git_trusted "$d"; then
+        br="$(git_safe "$d" rev-parse --abbrev-ref HEAD)"; co="$(git_safe "$d" rev-parse --short HEAD)"
+        dt="$(git_safe "$d" log -1 --format=%cs)"; r="$(git_safe "$d" remote get-url origin)"
+        st="$(git_safe "$d" status --porcelain --untracked-files=no --ignore-submodules=all)" && ch="$(grep -c . <<<"$st")"
+      else
+        untrusted=1   # another account can change this repository: plain text only, git is not run
+      fi
+      IFS='|' read -r tb tc tu <<<"$(git_text "$d")"   # fills in whatever git did not give
+      br="${br:-$tb}"; co="${co:-$tc}"; r="${r:-$tu}"
+      r="$(sed -E 's#^(.*[:/])([^/:]{3})[^/:]*/([^/]+)$#\1\2***/\3#' <<<"$r")"   # repo owner shortened
+      row "$d" "$br" "$co" "$dt" "$ch" "$r"
+      [[ "$ch" =~ ^[0-9]+$ ]] && (( ch > 0 )) && finding INFO f_git_dirty "$d" "$ch"
+    done
+    (( untrusted )) && { out ""; out "_$(m note_git_untrusted)_"; }
+  fi
+  for r in "${WEBROOTS[@]}"; do
+    find "$r" -maxdepth 3 -name .git 2>/dev/null | grep -q . && finding WARN f_git_webroot "$r"
+  done
+
+  h3 "$(m h3_lockfiles)"
+  local locks=() f res lp ld eco
+  mapfile -t locks < <(find "${ROOTS[@]}" -xdev -maxdepth 6 "${prune[@]}" -type f \( -name composer.lock -o -name package-lock.json \
+    -o -name yarn.lock -o -name pnpm-lock.yaml -o -name poetry.lock -o -name Pipfile.lock -o -name requirements.txt \
+    -o -name go.sum -o -name Cargo.lock -o -name Gemfile.lock \) -print 2>/dev/null | sort)
+  ((${#locks[@]})) || out "$(m none)"
+  for f in "${locks[@]}"; do
+    case "$f" in
+      */composer.lock|*/package-lock.json)
+        has python3 || { out "- \`$(code "$f")\` — $(m no_python)"; continue; }
+        res="$(t 30 python3 -I -c "$PY_LOCK" "$f" 2>/dev/null)"   # -I: no modules from the current directory
+        [[ -n "$res" ]] || { out "- \`$(code "$f")\` — $(m read_error)"; continue; }
+        IFS='|' read -r _ lp ld <<<"$(grep -m1 '^S|' <<<"$res")"
+        out ""; out "**\`$(code "$f")\`** — $(m lock_counts "$lp" "$ld")"; out ""
+        header "$(m h_direct_dep)" "$(m h_version)"
+        grep '^D|' <<<"$res" | while IFS='|' read -r _ n v; do row "$n" "$v"; done
+        appx ""; appx "### $(md "$f")"; appx ""
+        grep '^A|' <<<"$res" | awk -F'|' '{ print $2 " " $3 " (" $4 ")" }' | block_to "$APPENDIX"
+        eco=Packagist; [[ "$f" == */package-lock.json ]] && eco=npm
+        grep '^A|' <<<"$res" | awk -F'|' -v e="$eco" -v g="$f" '$3 != "" { v = $3; sub(/^v/, "", v); print e "|" $2 "|" v "|" g ($4 == "dev" ? " (dev)" : "") }' >> "$INVENTORY"
+        ;;
+      *) out "- \`$(code "$f")\` — $(m lock_unsupported)" ;;
+    esac
+  done
+
+  h3 "$(m h3_env)"
+  local envs=() own perm target note
+  mapfile -t envs < <(find "${ROOTS[@]}" -xdev -maxdepth 6 "${prune[@]}" \( -type f -o -type l \) -name '.env*' \
+    ! -name '*.example' ! -name '*.sample' ! -name '*.dist' ! -name '*.template' -print 2>/dev/null | sort)
+  if ((${#envs[@]} == 0)); then out "$(m none)"
+  else
+    header "$(m h_file)" "$(m h_owner)" "$(m h_mode)" "$(m h_notes)"
+    for f in "${envs[@]}"; do
+      note=""; [[ -L "$f" ]] && note="→ $(readlink "$f")"
+      own="$(stat -L -c '%U:%G' "$f" 2>/dev/null)"; perm="$(stat -L -c '%a' "$f" 2>/dev/null)"
+      row "$f" "${own:-?}" "${perm:-?}" "$note"
+      [[ "$perm" =~ ^[0-7]+$ ]] && (( 8#$perm & 8#004 )) && finding WARN f_env_world "$f" "$perm"
+      target="$(readlink -f "$f")"
+      for r in "${WEBROOTS[@]}"; do
+        [[ "$f" == "$r"/* || "$target" == "$r"/* ]] && finding CRIT f_env_webroot "$f" "$r"
+      done
+    done
+  fi
+
+  h3 "$(m h3_keys)"
+  local places=("${ROOTS[@]}") s keys=()
+  for s in /etc/nginx/ssl /etc/ssl/private /etc/letsencrypt/archive; do [[ -d "$s" ]] && places+=("$s"); done
+  mapfile -t keys < <( { {
+    find "${places[@]}" -xdev -maxdepth 6 "${prune[@]}" -type f \( -name '*.key' -o -name '*.p12' -o -name '*.pfx' -o -name '*.jks' \
+      -o -name 'id_rsa' -o -name 'id_dsa' -o -name 'id_ecdsa' -o -name 'id_ed25519' -o -name 'id_*_sk' -o -name '*privkey*.pem' -o -name '*private*.pem' \) -print0 2>/dev/null
+    for s in /root/.ssh /home/*/.ssh; do
+      [[ -d "$s" ]] && find "$s" -maxdepth 1 -type f ! -name '*.pub' ! -name 'known_hosts*' ! -name 'authorized_keys*' \
+        ! -name config ! -name environment ! -name rc -print0 2>/dev/null
+    done
+  } | while IFS= read -r -d '' f; do echo "${f//[$'\n|']/?}|$(stat -c '%U:%G|%a' -- "$f" 2>/dev/null)"; done   # newline, | → ?
+    cf keys_perm.txt && cat "$C/keys_perm.txt"   # root-only places, from the collector
+  } | awk -F'|' '!($1 in b) || b[$1] !~ /[|][^|]+[|]/ { b[$1] = $0 } END { for (k in b) print b[k] }' | sort )   # entry with owner/mode wins
+  if ((${#keys[@]} == 0)); then out "$(m none_or_hidden)"
+  else
+    header "$(m h_file)" "$(m h_owner)" "$(m h_mode)"
+    for e in "${keys[@]}"; do
+      IFS='|' read -r f own perm <<<"$e"
+      row "$f" "${own:-?}" "${perm:-?}"
+      [[ "$perm" =~ ^[0-7]+$ ]] || continue
+      if (( 8#$perm & 8#004 )); then finding CRIT f_key_world "$f" "$perm"
+      elif (( 8#$perm & 8#040 )) && [[ "${own#*:}" != ssl-cert ]]; then finding WARN f_key_group "$f" "${own#*:}" "$perm"; fi
+    done
+  fi
+}

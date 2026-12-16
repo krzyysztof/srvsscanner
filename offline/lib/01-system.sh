@@ -1,0 +1,79 @@
+# lib/01-system.sh — section 1: system, support status, kernel, disks.
+# Part of srvsscanner.sh (sourced by it, runs as the calling user). No user-facing texts here: see lang/.
+
+# --- 1. System --------------------------------------------------------------------------------------
+
+OS_ID=""; OS_VERSION=""; OS_NAME=""; OS_CODENAME=""
+
+section_system() {
+  h2 "$(m s_system)"
+  if [[ -r /etc/os-release ]]; then
+    OS_NAME="$(. /etc/os-release && echo "${PRETTY_NAME:-}")"
+    OS_ID="$(. /etc/os-release && echo "${ID:-}")"
+    OS_VERSION="$(. /etc/os-release && echo "${VERSION_ID:-}")"
+    OS_CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
+  fi
+  header "$(m h_item)" "$(m h_value)"
+  row "Host" "$HOST"
+  row "$(m r_os)" "${OS_NAME:-?}"
+
+  # end of support: offline, from distro-info-data
+  local csv="/usr/share/distro-info/${OS_ID}.csv" rec="" eol="" ext="" d de
+  if [[ -n "$OS_CODENAME" && -r "$csv" ]]; then
+    rec="$(awk -F, -v k="$OS_CODENAME" '$3 == k' "$csv" | head -n1)"
+    eol="$(cut -d, -f6 <<<"$rec")"
+    if [[ "$OS_ID" == ubuntu ]]; then ext="$(cut -d, -f8 <<<"$rec")"; else ext="$(cut -d, -f7 <<<"$rec")"; fi
+  fi
+  if [[ -n "$eol" ]] && d="$(days_until "$eol")"; then
+    row "$(m r_support)" "$(m in_days "$eol" "$d")"
+    [[ -n "$ext" ]] && row "$(m r_support_ext)" "$ext"
+    if (( d < 0 )); then
+      if [[ -n "$ext" ]] && de="$(days_until "$ext")" && (( de >= 0 )); then finding WARN f_os_ext "$eol" "$ext"
+      else finding CRIT f_os_eol "$eol"; fi
+    elif (( d < 180 )); then finding WARN f_os_soon "$d" "$eol"
+    else finding OK f_os_ok "$eol"; fi
+  else
+    row "$(m r_support)" "$(m unknown_distro_info)"
+  fi
+
+  local kern newest
+  kern="$(uname -r)"
+  newest="$(ls -1 /boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -n1)"
+  row "$(m r_kernel)" "$kern"
+  if [[ -n "$newest" && "$newest" != "$kern" ]]; then
+    row "$(m r_kernel_new)" "$newest"
+    finding WARN f_kernel_old "$kern" "$newest"
+  fi
+  row "$(m r_arch)" "$(uname -m)"
+  if [[ -e /var/run/reboot-required ]]; then
+    local pk; pk="$(sort -u /var/run/reboot-required.pkgs 2>/dev/null | join_list)"
+    row "$(m r_reboot)" "$(m yes)${pk:+ ($pk)}"
+    finding WARN f_reboot "${pk:+ ($pk)}"
+  else
+    row "$(m r_reboot)" "$(m no)"
+  fi
+  local virt=""; has systemd-detect-virt && virt="$(systemd-detect-virt 2>/dev/null)"
+  row "$(m r_virt)" "${virt:-?}"
+  row "$(m r_uptime)" "$(uptime -s 2>/dev/null) ($(uptime -p 2>/dev/null))"
+  row "$(m r_cpu)" "$(m cores "$(nproc)") $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^[[:space:]]*//')"
+  local mem; read -r -a mem < <(awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} /^SwapTotal/{s=$2} /^SwapFree/{f=$2}
+    END { printf "%.1f %.1f %.1f %.1f", t/1048576, a/1048576, s/1048576, f/1048576 }' /proc/meminfo)
+  row "$(m r_memory)" "$(m memory_fmt "${mem[@]}")"
+  if has timedatectl; then
+    local tz ntp
+    tz="$(timedatectl show -p Timezone --value 2>/dev/null)"; ntp="$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
+    row "$(m r_timezone)" "${tz:-?}"
+    row "$(m r_ntp)" "${ntp:-?}"
+    [[ "$ntp" == no ]] && finding WARN f_ntp
+  fi
+
+  h3 "$(m h3_disks)"
+  local x=(-x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x fuse.snapfuse) fs pct mnt
+  df -hPT "${x[@]}" 2>/dev/null | block
+  while read -r fs pct mnt; do
+    [[ "$pct" =~ ^[0-9]+$ ]] && (( pct >= 90 )) && finding WARN f_disk "$mnt" "$pct"
+  done < <(df -P "${x[@]}" 2>/dev/null | awk 'NR > 1 { sub("%", "", $5); print $1, $5, $6 }')
+  while read -r fs pct mnt; do
+    [[ "$pct" =~ ^[0-9]+$ ]] && (( pct >= 90 )) && finding WARN f_inodes "$mnt" "$pct"
+  done < <(df -iP "${x[@]}" 2>/dev/null | awk 'NR > 1 { sub("%", "", $5); print $1, $5, $6 }')
+}
