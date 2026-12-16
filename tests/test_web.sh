@@ -50,4 +50,26 @@ assert_not_contains "X-Content-Type-Options present" "$findings" "no X-Content-T
 assert_not_contains "server_tokens off"         "$findings" "reveals its version"
 rm -rf "$C"
 
+echo "-- certificates: expired → CRIT, < 14 days → CRIT, < 30 days → WARN, otherwise OK"
+# openssl cannot make a certificate that is already expired (-not_after needs OpenSSL 3.4+), so the
+# certificates are valid for N days from now and the scan pretends that "now" is 10 days later.
+C="$(new_collected)"; mkdir "$C/certs"
+i=0
+for spec in "expired.example.com 1" "crit.example.com 15" "warn.example.com 30" "ok.example.com 400"; do
+  read -r cn days <<<"$spec"; i=$((i + 1))
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout /dev/null \
+    -subj "/CN=$cn" -days "$days" -out "$C/certs/$i.pem" 2>/dev/null
+  echo "$i|/etc/ssl/$cn.pem" >> "$C/certs/index.txt"
+done
+has() { return 1; }   # no nginx, no Apache: only the certificates part runs
+NOW=$(( $(date +%s) + 10 * 86400 ))
+reset_state; SECTION="10. Web & TLS"; section_web 2>/dev/null; close_section
+body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"
+assert_contains "expired → CRIT"                "$findings" $'CRIT\tCertificate expired.example.com expired'
+assert_contains "~5 days left → CRIT"            "$findings" $'CRIT\tCertificate crit.example.com expires in '
+assert_contains "~20 days left → WARN"           "$findings" $'WARN\tCertificate warn.example.com expires in '
+assert_contains "~390 days left → OK"            "$findings" $'OK\tCertificate ok.example.com valid for 3'
+assert_contains "table row: file and CN"        "$body" "| /etc/ssl/ok.example.com.pem | ok.example.com"
+rm -rf "$C"
+
 finish
