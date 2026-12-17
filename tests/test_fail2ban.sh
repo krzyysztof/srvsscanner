@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/test_fail2ban.sh — lib/08-fail2ban.sh: service state and jails, from fake collect-root.sh data
-# (fake fail2ban-client presence and systemctl instead of this machine's).
+# (fake fail2ban-client presence and systemctl instead of this machine's, sshd under SYSROOT).
 set -uo pipefail
 source "$ROOT/tests/lib.sh"
 load_engine
@@ -12,12 +12,16 @@ systemctl() { [[ "$*" == "is-active fail2ban" ]] && echo "$STATE"; [[ "$STATE" =
 run() { reset_state; SECTION="8. fail2ban"; section_fail2ban 2>/dev/null; close_section
         body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"; }
 
-echo "-- not installed"
-F2B=no; C="$(new_collected)"
+echo "-- not installed: WARN only where sshd is installed (SSH brute force goes unblocked)"
+F2B=no; C="$(new_collected)"; SYSROOT="$(mktemp -d)"
+mkdir -p "$SYSROOT/usr/sbin"; printf '#!/bin/sh\n' > "$SYSROOT/usr/sbin/sshd"; chmod +x "$SYSROOT/usr/sbin/sshd"
 run
 assert_contains "says it is not installed"        "$body" "fail2ban not installed."
 assert_not_contains "no jail table"               "$body" "| Jail |"
-rm -rf "$C"
+assert_contains "with sshd → WARN"                "$findings" $'WARN\tNo fail2ban — SSH brute force is not blocked'
+rm -f "$SYSROOT/usr/sbin/sshd"; run
+assert_eq "without sshd → no finding"             "$findings" ""
+rm -rf "$C" "$SYSROOT"; SYSROOT=""
 
 echo "-- installed but stopped → WARN, jails not read"
 F2B=yes; STATE=inactive; C="$(new_collected)"
