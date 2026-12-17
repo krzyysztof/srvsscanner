@@ -5,7 +5,7 @@
 
 web_apache() {   # Apache: selected directives and checks — never the full configuration
   local bin conf f
-  if has apache2; then bin=apache2; conf=/etc/apache2; elif has httpd; then bin=httpd; conf=/etc/httpd; else return 1; fi
+  if has apache2; then bin=apache2; conf="$SYSROOT/etc/apache2"; elif has httpd; then bin=httpd; conf="$SYSROOT/etc/httpd"; else return 1; fi
   out ""; out "Apache: \`$($bin -v 2>/dev/null | head -n1)\`"
   local files=()
   for f in "$conf"/apache2.conf "$conf"/conf/httpd.conf "$conf"/ports.conf "$conf"/conf-enabled/*.conf \
@@ -14,7 +14,7 @@ web_apache() {   # Apache: selected directives and checks — never the full con
   done
   ((${#files[@]})) || { skipped sk_cfg_access Apache; return 0; }
   local cfg="$TMPD/apache-cfg.txt"
-  for f in "${files[@]}"; do awk -v f="$f" '{ sub(/^[[:space:]]+/, "") } !/^(#|$)/ { print f ": " $0 }' "$f"; done > "$cfg"
+  for f in "${files[@]}"; do awk -v f="${f#"$SYSROOT"}" '{ sub(/^[[:space:]]+/, "") } !/^(#|$)/ { print f ": " $0 }' "$f"; done > "$cfg"
   h3 "$(m h3_directives Apache)"
   grep -iE ': (ServerName|ServerAlias|Listen|<VirtualHost|DocumentRoot|ServerTokens|ServerSignature|TraceEnable|SSLEngine|SSLProtocol|SSLCertificateFile|Options)[[:space:]>]|: Header[[:space:]]+(always[[:space:]]+)?(set|append)[[:space:]]+(Strict-Transport-Security|X-Frame-Options|X-Content-Type-Options|Content-Security-Policy|Referrer-Policy)' "$cfg" | block
   local v

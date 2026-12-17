@@ -7,7 +7,7 @@ section_fail2ban() {
   h2 "$(m s_fail2ban)"
   if ! has fail2ban-client; then
     out "$(m no_fail2ban)"
-    [[ -x /usr/sbin/sshd ]] && finding WARN f_f2b_missing
+    [[ -x "$SYSROOT/usr/sbin/sshd" ]] && finding WARN f_f2b_missing
     return
   fi
   local st; st="$(systemctl is-active fail2ban 2>/dev/null)"

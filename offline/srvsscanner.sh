@@ -44,6 +44,10 @@ LANG_CODE=""
 IMAGE_MAX_DAYS=90     # older image in use → WARN
 CERT_WARN_DAYS=30
 CERT_CRIT_DAYS=14
+# Prefix for system files read by some sections (/etc, /usr/share, /var, /boot): empty = this machine.
+# Only the tests set it, after loading this file. Never taken from the environment: a scan of fake files
+# would report a fake "all fine". collect-root.sh has no such prefix.
+SYSROOT=""
 
 # The online version sources this file and appends its own sections here. No network code in this file.
 EXTRA_SECTIONS=()
