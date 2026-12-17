@@ -89,6 +89,29 @@ assert_contains "pg_hba from root data → CRIT"   "$findings" $'CRIT\tPostgreSQ
 assert_contains "Redis from root data → CRIT"    "$findings" $'CRIT\tRedis listens on all interfaces without a password'
 rm -rf "$SYSROOT" "$C"
 
+echo "-- address lists and booleans: '::' is all of IPv6, ::1 is local only, ssl = true means on"
+SYSROOT="$(mktemp -d)"; C=""
+put /etc/postgresql/16/main/postgresql.conf "listen_addresses = '::'
+ssl = off"
+put /etc/postgresql/16/second/postgresql.conf "listen_addresses = '*'
+ssl = true"
+put /etc/mongod.conf "net:
+  bindIp: 127.0.0.1,::1"
+run
+assert_contains "PostgreSQL on '::' without SSL → WARN" "$findings" $'WARN\tPostgreSQL listens on all interfaces without SSL (/etc/postgresql/16/main/postgresql.conf)'
+assert_not_contains "ssl = true is SSL on"       "$findings" "without SSL (/etc/postgresql/16/second/"
+assert_contains "MongoDB on 127.0.0.1,::1 → WARN only" "$findings" $'WARN\tMongoDB authorization disabled'
+assert_not_contains "... ::1 is not all interfaces" "$findings" "MongoDB listens on all interfaces"
+rm -rf "$SYSROOT"
+
+echo "-- MongoDB bindIp \"*\" (all interfaces since MongoDB 4.2)"
+SYSROOT="$(mktemp -d)"
+put /etc/mongod.conf 'net:
+  bindIp: "*"'
+run
+assert_contains "bindIp * → CRIT"                "$findings" $'CRIT\tMongoDB listens on all interfaces without authorization'
+rm -rf "$SYSROOT"
+
 echo "-- nothing installed"
 SYSROOT="$(mktemp -d)"; C=""
 run
