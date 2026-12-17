@@ -1,5 +1,5 @@
 # lang/en.sh — English texts for srvsscanner.sh (reference file).
-# To add a language: copy this file to lang/<code>.sh (e.g. de.sh) and translate the values only.
+# To add a language: copy this file to lang/<code>.sh (the language code) and translate the values only.
 # Values are printf formats: %s = inserted value, %% = a literal percent sign. Missing keys fall back to English.
 
 # --- general ---
