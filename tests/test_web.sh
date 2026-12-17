@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# tests/test_web.sh — lib/10-web.sh: nginx, Apache, TLS certificates, from fake collect-root.sh data.
+# tests/test_web.sh — lib/10-web.sh: nginx, Apache, TLS certificates, from fake collect-root.sh data
+# and fake Apache configuration files under SYSROOT.
 set -uo pipefail
 source "$ROOT/tests/lib.sh"
 load_engine
@@ -49,6 +50,69 @@ assert_not_contains "X-Frame-Options present"   "$findings" "no X-Frame-Options"
 assert_not_contains "X-Content-Type-Options present" "$findings" "no X-Content-Type-Options"
 assert_not_contains "server_tokens off"         "$findings" "reveals its version"
 rm -rf "$C"
+
+# Apache: now pretend Apache is installed and nginx is not.
+has() {
+  case "$1" in apache2) return 0 ;; nginx|httpd) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac
+}
+apache2() { echo "Server version: Apache/2.4.58 (Ubuntu)"; }
+put() { mkdir -p "$(dirname "$SYSROOT$1")"; printf '%s\n' "$2" > "$SYSROOT$1"; }   # fake system file
+run_apache() { reset_state; SECTION="10. Web & TLS"; web_apache; close_section
+               body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"; }
+
+echo "-- Apache: defaults left as they are, directory listing, old TLS, no headers, mod_info/mod_status"
+SYSROOT="$(mktemp -d)"; C=""
+put /etc/apache2/apache2.conf "# ServerTokens and TraceEnable not set: Apache defaults (Full, On)
+ServerSignature On
+<Directory /var/www/>
+    Options Indexes FollowSymLinks
+</Directory>"
+put /etc/apache2/sites-enabled/app.conf "<VirtualHost *:443>
+    ServerName app.example.com
+    SSLEngine on
+    SSLProtocol all -SSLv3 +TLSv1
+</VirtualHost>"
+put /etc/apache2/mods-enabled/info.load "LoadModule info_module /usr/lib/apache2/modules/mod_info.so"
+put /etc/apache2/mods-enabled/status.load "LoadModule status_module /usr/lib/apache2/modules/mod_status.so"
+run_apache
+assert_contains "ServerTokens not set → INFO (Full)" "$findings" $'INFO\tApache reveals version/OS (ServerTokens Full'
+assert_contains "ServerSignature On → INFO"      "$findings" $'INFO\tApache ServerSignature On'
+assert_contains "TraceEnable not Off → INFO"     "$findings" $'INFO\tApache TraceEnable not Off'
+assert_contains "Options Indexes → WARN"         "$findings" $'WARN\tApache: directory listing enabled'
+assert_contains "+TLSv1 → WARN"                  "$findings" $'WARN\tApache allows SSLv3/TLSv1/TLSv1.1'
+assert_contains "SSL without HSTS → WARN"        "$findings" $'WARN\tApache: no HSTS header'
+assert_contains "SSL without X-Frame-Options → WARN" "$findings" $'WARN\tApache: no X-Frame-Options'
+assert_contains "SSL without X-Content-Type-Options → WARN" "$findings" $'WARN\tApache: no X-Content-Type-Options'
+assert_contains "mod_info → WARN"                "$findings" $'WARN\tApache mod_info enabled'
+assert_contains "mod_status → INFO"              "$findings" $'INFO\tApache mod_status enabled'
+assert_contains "directives with the real path"  "$body" "/etc/apache2/sites-enabled/app.conf: SSLProtocol all -SSLv3 +TLSv1"
+assert_not_contains "comments left out"          "$body" "not set: Apache defaults"
+assert_not_contains "test directory never shown" "$body$findings" "$SYSROOT"
+rm -rf "$SYSROOT"
+
+echo "-- Apache: hardened — no warnings (-Indexes and +TLSv1.2 are not matches)"
+SYSROOT="$(mktemp -d)"
+put /etc/apache2/conf-enabled/security.conf "ServerTokens Prod
+ServerSignature Off
+TraceEnable Off"
+put /etc/apache2/sites-enabled/app.conf "<VirtualHost *:443>
+    SSLEngine on
+    SSLProtocol -all +TLSv1.2 +TLSv1.3
+    Options -Indexes +FollowSymLinks
+    Header always set Strict-Transport-Security \"max-age=31536000\"
+    Header always set X-Frame-Options DENY
+    Header always set X-Content-Type-Options nosniff
+</VirtualHost>"
+run_apache
+assert_eq "no findings at all"                   "$findings" ""
+rm -rf "$SYSROOT"
+
+echo "-- Apache installed, configuration not readable → skipped, nothing claimed"
+SYSROOT="$(mktemp -d)"
+run_apache
+assert_contains "skipped, with the reason"       "$(cat "$SKIPPED")" "Apache configuration (no access)"
+assert_eq "no findings"                          "$findings" ""
+rm -rf "$SYSROOT"; SYSROOT=""
 
 echo "-- certificates: expired → CRIT, < 14 days → CRIT, < 30 days → WARN, otherwise OK"
 # openssl cannot make a certificate that is already expired (-not_after needs OpenSSL 3.4+), so the
