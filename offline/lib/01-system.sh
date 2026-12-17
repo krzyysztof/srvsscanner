@@ -37,11 +37,15 @@ section_system() {
     row "$(m r_support)" "$(m unknown_distro_info)"
   fi
 
-  local kern newest
+  local kern newest flavour="" k
   kern="$(uname -r)"
-  newest="$(ls -1 "$SYSROOT"/boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -n1)"
+  [[ "$kern" == *-*-* ]] && flavour="${kern#*-*-}"   # 6.8.0-45-generic → generic, 6.1.0-28-cloud-amd64 → cloud-amd64
+  # Newest installed kernel of the running one's flavour (another flavour, e.g. a VPS provider's kernel, is not
+  # an update). The running kernel takes part, so one newer than everything in /boot is not "older".
+  newest="$({ echo "$kern"; ls -1 "$SYSROOT"/boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' \
+    | while read -r k; do [[ -z "$flavour" || "${k#*-*-}" == "$flavour" ]] && echo "$k"; done; } | sort -V | tail -n1)"
   row "$(m r_kernel)" "$kern"
-  if [[ -n "$newest" && "$newest" != "$kern" ]]; then
+  if [[ "$newest" != "$kern" ]]; then
     row "$(m r_kernel_new)" "$newest"
     finding WARN f_kernel_old "$kern" "$newest"
   fi
