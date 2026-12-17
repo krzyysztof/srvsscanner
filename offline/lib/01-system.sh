@@ -7,18 +7,19 @@ OS_ID=""; OS_VERSION=""; OS_NAME=""; OS_CODENAME=""
 
 section_system() {
   h2 "$(m s_system)"
-  if [[ -r /etc/os-release ]]; then
-    OS_NAME="$(. /etc/os-release && echo "${PRETTY_NAME:-}")"
-    OS_ID="$(. /etc/os-release && echo "${ID:-}")"
-    OS_VERSION="$(. /etc/os-release && echo "${VERSION_ID:-}")"
-    OS_CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
+  local osr="$SYSROOT/etc/os-release"
+  if [[ -r "$osr" ]]; then
+    OS_NAME="$(. "$osr" && echo "${PRETTY_NAME:-}")"
+    OS_ID="$(. "$osr" && echo "${ID:-}")"
+    OS_VERSION="$(. "$osr" && echo "${VERSION_ID:-}")"
+    OS_CODENAME="$(. "$osr" && echo "${VERSION_CODENAME:-}")"
   fi
   header "$(m h_item)" "$(m h_value)"
   row "Host" "$HOST"
   row "$(m r_os)" "${OS_NAME:-?}"
 
   # end of support: offline, from distro-info-data
-  local csv="/usr/share/distro-info/${OS_ID}.csv" rec="" eol="" ext="" d de
+  local csv="$SYSROOT/usr/share/distro-info/${OS_ID}.csv" rec="" eol="" ext="" d de
   if [[ -n "$OS_CODENAME" && -r "$csv" ]]; then
     rec="$(awk -F, -v k="$OS_CODENAME" '$3 == k' "$csv" | head -n1)"
     eol="$(cut -d, -f6 <<<"$rec")"
@@ -38,15 +39,15 @@ section_system() {
 
   local kern newest
   kern="$(uname -r)"
-  newest="$(ls -1 /boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -n1)"
+  newest="$(ls -1 "$SYSROOT"/boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -n1)"
   row "$(m r_kernel)" "$kern"
   if [[ -n "$newest" && "$newest" != "$kern" ]]; then
     row "$(m r_kernel_new)" "$newest"
     finding WARN f_kernel_old "$kern" "$newest"
   fi
   row "$(m r_arch)" "$(uname -m)"
-  if [[ -e /var/run/reboot-required ]]; then
-    local pk; pk="$(sort -u /var/run/reboot-required.pkgs 2>/dev/null | join_list)"
+  if [[ -e "$SYSROOT/var/run/reboot-required" ]]; then
+    local pk; pk="$(sort -u "$SYSROOT/var/run/reboot-required.pkgs" 2>/dev/null | join_list)"
     row "$(m r_reboot)" "$(m yes)${pk:+ ($pk)}"
     finding WARN f_reboot "${pk:+ ($pk)}"
   else

@@ -6,8 +6,8 @@
 section_updates() {
   h2 "$(m s_updates)"
   if ! has apt-get; then skipped sk_no_apt; return; fi
-  local stamp=/var/lib/apt/periodic/update-success-stamp age
-  [[ -e "$stamp" ]] || stamp=/var/lib/apt/lists
+  local stamp="$SYSROOT/var/lib/apt/periodic/update-success-stamp" age
+  [[ -e "$stamp" ]] || stamp="$SYSROOT/var/lib/apt/lists"
   age="$(file_age_days "$stamp")"
   header "$(m h_item)" "$(m h_value)"
   row "$(m r_packages)" "$(dpkg-query -W -f='${db:Status-Abbrev}\n' 2>/dev/null | grep -c '^ii')"
@@ -30,7 +30,7 @@ section_updates() {
   lists="$(apt-config dump 2>/dev/null | sed -nE 's/^APT::Periodic::Update-Package-Lists "([^"]*)";/\1/p' | tail -n1)"
   if [[ "$uu" == ii* ]]; then
     row "unattended-upgrades" "$(m uu_fmt "${lists:-—}" "${on:-—}")"
-    uu_age="$(file_age_days /var/lib/apt/periodic/unattended-upgrades-stamp)"
+    uu_age="$(file_age_days "$SYSROOT/var/lib/apt/periodic/unattended-upgrades-stamp")"
     row "$(m r_uu_last)" "${uu_age:+$(m days_ago "$uu_age")}"
     if [[ "${on:-0}" == 0 ]]; then finding WARN f_uu_off
     else
@@ -64,7 +64,7 @@ section_updates() {
   h3 "$(m h3_repos)"
   header "$(m h_file)" "URI" "$(m h_third_party)"
   local f u foreign
-  for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+  for f in "$SYSROOT"/etc/apt/sources.list "$SYSROOT"/etc/apt/sources.list.d/*.list "$SYSROOT"/etc/apt/sources.list.d/*.sources; do
     [[ -r "$f" ]] || continue
     if [[ "$f" == *.sources ]]; then sed -nE 's/^URIs:[[:space:]]*//p' "$f" | tr ' ' '\n'
     else sed -nE 's/^[[:space:]]*deb(-src)?[[:space:]]+(\[[^]]*\][[:space:]]+)?([^[:space:]]+).*/\3/p' "$f"; fi \
@@ -72,7 +72,7 @@ section_updates() {
         foreign="$(m yes)"
         [[ "$u" =~ (archive|security|ports|esm)\.ubuntu\.com|\.debian\.org|canonical\.com ]] && foreign="$(m no)"
         [[ "$u" == *launchpadcontent.net* || "$u" == *ppa.launchpad* ]] && foreign="$(m yes) (PPA)"
-        row "$f" "$u" "$foreign"
+        row "${f#"$SYSROOT"}" "$u" "$foreign"
       done
   done
 }
