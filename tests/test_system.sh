@@ -74,14 +74,24 @@ assert_not_contains "50% disk is fine"           "$findings" "Disk / is"
 assert_contains "95% inodes → WARN"              "$findings" $'WARN\tRunning out of inodes on / (95%)'
 rm -rf "$SYSROOT"
 
-echo "-- newest kernel running, no reboot file, clock in sync"
+echo "-- newest kernel running, no reboot file, clock in sync; other flavours are not updates"
 SYSROOT="$(mktemp -d)"; KERNEL="6.8.0-45-generic"; NTP=yes
-for k in 6.8.0-40-generic 6.8.0-45-generic; do put "/boot/vmlinuz-$k" ""; done
+for k in 6.8.0-40-generic 6.8.0-45-generic 6.8.0-50-lowlatency; do put "/boot/vmlinuz-$k" ""; done
 run
 assert_not_contains "no kernel warning"          "$findings" "older kernel"
+assert_not_contains "newer lowlatency ignored"   "$body" "| Newest installed kernel |"
 assert_not_contains "no reboot warning"          "$findings" "Reboot required"
 assert_contains "reboot: no"                     "$body" "| Reboot required | no |"
 assert_not_contains "no NTP warning"             "$findings" "NTP"
-rm -rf "$SYSROOT"; SYSROOT=""
+rm -rf "$SYSROOT"
+
+echo "-- running kernel newer than any in /boot, or a VPS provider's own kernel: no reboot warning"
+SYSROOT="$(mktemp -d)"
+for k in 6.8.0-40-generic 6.8.0-45-generic; do put "/boot/vmlinuz-$k" ""; done
+KERNEL="6.8.0-51-generic"; run
+assert_not_contains "newer running kernel: fine" "$findings" "older kernel"
+KERNEL="5.15.0-1-grs-ipv6-64"; run   # provider's kernel, not from /boot
+assert_not_contains "provider kernel: fine"      "$findings" "older kernel"
+KERNEL="6.8.0-45-generic"; rm -rf "$SYSROOT"; SYSROOT=""
 
 finish

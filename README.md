@@ -27,7 +27,8 @@ The report starts with a summary: **CRITICAL / WARNING / INFO / OK**.
 | `offline/lang/en.sh`, `pl.sh` | report texts (English, Polish) |
 | `online/` | planned: known-vulnerability (CVE) check |
 
-**Adding a language:** copy `offline/lang/en.sh` to e.g. `de.sh` and translate the values — no code changes.
+**Adding a language:** copy `offline/lang/en.sh` to a file named after the language code and translate the values —
+no code changes.
 
 ### Usage
 
@@ -47,22 +48,16 @@ says so and exits with code 1.
 ### Tests
 
 ```bash
-./tests/run.sh
+./tests/run.sh       # all tests
+./tests/run.sh ssh   # only tests/test_ssh.sh
 ```
 
-Plain bash, no dependencies (one check renders a report with python3's `markdown-it` if it is installed). Covered so
-far: `srvsscanner.sh` itself (options, PATH on Debian, refusing sudo, root loading only root's files — root is simulated in
-a user namespace), `lib/core.sh` (secret redaction, anonymization, terminal control characters; a report full of names
-that try to add links, images or HTML renders with none of them; a key marker in a file name can't cut off the rest of
-the report; a report that can't be saved is an error), `lib/03-software.sh` (versions are read from `/`: a `go.mod`
-where the scan starts can't make Go download a toolchain), `lib/05-network.sh` and `lib/06-ssh.sh` (scenarios on fake
-root-collector data; firewall rules counted on real `nft`/`iptables` output; process names with `|` and control
-characters; a named pipe in another account's `authorized_keys` is never opened), `collect-root.sh` (a link in
-`authorized_keys` never leads root into kernel files), `lib/09-docker.sh` (a fake `docker` answers any request for
-environment variables with a trap secret that must never reach the report, and plays an image that tries to hide
-a privileged container behind `|` in its USER, VOLUME paths, labels and seccomp profile, and to run a command through
-its `os-release`), `lib/12-projects.sh` (a planted `json.py` must not be imported, and every test repository carries
-a trap command in its config that must never run), `lib/13-cron.sh` and `lib/14-hardening.sh`.
+Plain bash; the certificate tests need `openssl` (one check also renders a report with python3's `markdown-it`, if
+installed). Every section has its `tests/test_<name>.sh` (all but services), plus `test_cli.sh` and `test_core.sh` for
+the entry point and the engine. They run on fake data only — collect-root.sh output, commands (`docker`, `apt-get`,
+`getent`…) and system files under `SYSROOT`, a path prefix only the tests set — so results don't depend on the machine.
+Besides the findings, they check the attacks from *Safety*: planted names, links, named pipes and repository commands,
+trap secrets that must never reach the report.
 
 ### Safety
 
@@ -96,10 +91,8 @@ a trap command in its config that must never run), `lib/13-cron.sh` and `lib/14-
 
 [Lynis](https://github.com/CISOfy/lynis) is the established system auditor — broader and more mature; use it too.
 srvsscanner answers a narrower question — *what runs on this web server, in which versions, and what is exposed* — and
-its report is built to be handed over (to a colleague, a consultant or an AI assistant):
-- no secrets and shortened identifiers, by design;
-- software versions also inside Docker containers, plus project lockfiles — ready for a CVE check;
-- only a short collector runs as root.
+its report is built to be handed over (to a colleague, a consultant or an AI assistant): no secrets, shortened
+identifiers, software versions also inside Docker containers and project lockfiles, ready for a CVE check.
 
 ---
 
@@ -130,7 +123,8 @@ Na początku raportu jest podsumowanie: **KRYTYCZNE / UWAGA / INFO / OK**.
 | `offline/lang/en.sh`, `pl.sh` | teksty raportu (angielski, polski) |
 | `online/` | w planach: sprawdzanie znanych podatności (CVE) |
 
-**Nowy język:** skopiuj `offline/lang/en.sh` jako np. `de.sh` i przetłumacz wartości — bez zmian w kodzie.
+**Nowy język:** skopiuj `offline/lang/en.sh` do pliku nazwanego kodem języka i przetłumacz wartości — bez zmian
+w kodzie.
 
 ### Użycie
 
@@ -150,23 +144,16 @@ i kończy z kodem 1.
 ### Testy
 
 ```bash
-./tests/run.sh
+./tests/run.sh       # wszystkie testy
+./tests/run.sh ssh   # tylko tests/test_ssh.sh
 ```
 
-Zwykły bash, bez zależności (jeden test renderuje raport przez `markdown-it` z python3, jeśli jest zainstalowany).
-Na razie: sam `srvsscanner.sh` (opcje, PATH na Debianie, odmowa startu przez sudo, root wczytuje tylko pliki roota — root
-symulowany w przestrzeni nazw użytkownika), `lib/core.sh` (filtr sekretów, anonimizacja, znaki sterujące terminala;
-raport pełen nazw, które próbują dodać linki, obrazki albo HTML, renderuje się bez żadnego z nich; znacznik klucza
-w nazwie pliku nie ucina reszty raportu; raport, którego nie da się zapisać, to błąd), `lib/03-software.sh` (wersje
-sprawdzane z `/`: `go.mod` w katalogu startu skanu nie każe Go pobierać toolchaina), `lib/05-network.sh`
-i `lib/06-ssh.sh` (scenariusze na spreparowanych danych kolektora; reguły firewalla liczone na prawdziwym wyjściu
-`nft`/`iptables`; nazwy procesów z `|` i znakami sterującymi; nazwany potok w `authorized_keys` innego konta nigdy nie
-jest otwierany), `collect-root.sh` (dowiązanie w `authorized_keys` nigdy nie prowadzi roota do plików jądra),
-`lib/09-docker.sh` (atrapa `docker` na każdą prośbę o zmienne środowiskowe odpowiada sekretem-pułapką, który nie może
-trafić do raportu, i udaje obraz, który próbuje ukryć kontener uprzywilejowany za `|` w USER, ścieżkach VOLUME,
-etykietach i profilu seccomp oraz uruchomić komendę przez swój `os-release`), `lib/12-projects.sh` (podłożony `json.py`
-nie może zostać zaimportowany, a każde testowe repozytorium ma w konfiguracji komendę-pułapkę, która nie może się
-wykonać), `lib/13-cron.sh` i `lib/14-hardening.sh`.
+Zwykły bash; testy certyfikatów potrzebują `openssl` (jeden test renderuje też raport przez `markdown-it` z python3,
+jeśli jest zainstalowany). Każda sekcja ma swój `tests/test_<nazwa>.sh` (poza usługami), a do tego `test_cli.sh`
+i `test_core.sh` dla punktu startowego i silnika. Testy działają tylko na spreparowanych danych — wyjściu collect-root.sh,
+atrapach komend (`docker`, `apt-get`, `getent`…) i plikach systemowych pod `SYSROOT`, prefiksem ścieżek ustawianym tylko
+przez testy — więc wynik nie zależy od komputera. Oprócz znalezisk sprawdzają ataki z sekcji *Bezpieczeństwo*:
+podłożone nazwy, dowiązania, nazwane potoki i komendy w repozytoriach, sekrety-pułapki, które nie mogą trafić do raportu.
 
 ### Bezpieczeństwo
 
@@ -201,7 +188,5 @@ wykonać), `lib/13-cron.sh` i `lib/14-hardening.sh`.
 [Lynis](https://github.com/CISOfy/lynis) to uznane narzędzie do audytu systemu — szersze i dojrzalsze; warto używać
 obu. srvsscanner odpowiada na węższe pytanie — *co działa na tym serwerze WWW, w jakich wersjach i co jest wystawione
 na zewnątrz* — a jego raport jest pomyślany tak, żeby można go było przekazać dalej (koledze, konsultantowi,
-asystentowi AI):
-- bez sekretów i ze skróconymi identyfikatorami — z założenia;
-- wersje oprogramowania także w kontenerach Dockera oraz lockfile'y projektów — gotowe do sprawdzenia CVE;
-- jako root działa tylko krótki kolektor.
+asystentowi AI): bez sekretów, ze skróconymi identyfikatorami, z wersjami oprogramowania także w kontenerach Dockera
+i z lockfile'ami projektów, gotowy do sprawdzenia CVE.

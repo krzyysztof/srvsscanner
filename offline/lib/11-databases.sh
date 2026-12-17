@@ -7,6 +7,17 @@ conf_val() {   # conf_val FILE KEY — last value of "key = value" / "key value"
   sed -nE "s/^[[:space:]]*$2[[:space:]]*(=|[[:space:]])[[:space:]]*([^#]*).*/\2/Ip" "$1" 2>/dev/null | tail -n1 | sed -E "s/[[:space:]]+$//; s/^['\"]|['\"]$//g"
 }
 
+# any_addr LIST — the list of addresses (commas and/or spaces, quotes allowed) has one for all interfaces:
+# 0.0.0.0 (IPv4), :: (IPv6) or *. Local ones (127.0.0.1, ::1, localhost) do not count.
+any_addr() {
+  local a s="${1//\"/}" list
+  s="${s//\'/}"
+  IFS=$', \t' read -ra list <<<"$s"   # read, not $s unquoted: a "*" must never turn into file names
+  for a in "${list[@]}"; do [[ "$a" == 0.0.0.0 || "$a" == :: || "$a" == "*" ]] && return 0; done
+  return 1
+}
+pg_on() { [[ "${1,,}" =~ ^(on|1|t|tr|tru|true|y|ye|yes)$ ]]; }   # PostgreSQL boolean: on/true/yes/1 or a prefix
+
 section_databases() {
   h2 "$(m s_databases)"
   local found=0 f v k
@@ -20,7 +31,7 @@ section_databases() {
       header "$(m h_setting)" "$(m h_value)"
       for k in listen_addresses port ssl password_encryption log_connections; do row "$k" "$(conf_val "$pgc" "$k")"; done
       listen="$(conf_val "$pgc" listen_addresses)"; ssl="$(conf_val "$pgc" ssl)"
-      [[ "$listen" == *"*"* || "$listen" == *0.0.0.0* ]] && [[ "${ssl,,}" != on ]] && finding WARN f_pg_nossl "$show"
+      any_addr "$listen" && ! pg_on "$ssl" && finding WARN f_pg_nossl "$show"
       [[ "$(conf_val "$pgc" password_encryption)" == md5 ]] && finding INFO f_pg_md5
     else
       skipped sk_cfg_sudo PostgreSQL
@@ -87,7 +98,7 @@ section_databases() {
       auth="$(sed -nE 's/^[[:space:]]*authorization:[[:space:]]*([a-z]+).*/\1/p' "$f" | tail -n1)"
       header "$(m h_setting)" "$(m h_value)"; row "bindIp" "${bindip:-127.0.0.1}"; row "authorization" "${auth:-disabled}"
       if [[ "$auth" != enabled ]]; then
-        if [[ "$bindip" == *0.0.0.0* || "$bindip" == *::* ]]; then finding CRIT f_mongo_open
+        if any_addr "$bindip"; then finding CRIT f_mongo_open
         else finding WARN f_mongo_noauth; fi
       fi
     else
