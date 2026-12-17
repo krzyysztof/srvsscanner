@@ -44,9 +44,10 @@ LANG_CODE=""
 IMAGE_MAX_DAYS=90     # older image in use → WARN
 CERT_WARN_DAYS=30
 CERT_CRIT_DAYS=14
-# Prefix for system files read by some sections (/etc, /usr/share, /var, /boot): empty = this machine.
-# Only the tests set it, after loading this file. Never taken from the environment: a scan of fake files
-# would report a fake "all fine". collect-root.sh has no such prefix.
+# Prefix for the system files read by sections 1, 2, 8, 10 (Apache and the certificates it names) and 11
+# (/etc, /usr, /var, /boot): empty = this machine. Other sections ignore it; web roots (DocumentRoot) stay real
+# paths, as section 12 scans this machine. Only the tests set it, after loading this file. Never taken from
+# the environment: a scan of fake files would report a fake "all fine". collect-root.sh has no such prefix.
 SYSROOT=""
 
 # The online version sources this file and appends its own sections here. No network code in this file.

@@ -60,9 +60,11 @@ put() { mkdir -p "$(dirname "$SYSROOT$1")"; printf '%s\n' "$2" > "$SYSROOT$1"; }
 run_apache() { reset_state; SECTION="10. Web & TLS"; web_apache; close_section
                body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"; }
 
-echo "-- Apache: defaults left as they are, directory listing, old TLS, no headers, mod_info/mod_status"
+echo "-- Apache: defaults left as they are, settings only commented out, directory listing, old TLS, no headers"
 SYSROOT="$(mktemp -d)"; C=""
-put /etc/apache2/apache2.conf "# ServerTokens and TraceEnable not set: Apache defaults (Full, On)
+put /etc/apache2/apache2.conf "# ServerTokens and TraceEnable not set: Apache defaults (Full, On). Commented out, so not set:
+#ServerTokens Prod
+# Header always set Strict-Transport-Security \"max-age=31536000\"
 ServerSignature On
 <Directory /var/www/>
     Options Indexes FollowSymLinks
@@ -75,22 +77,22 @@ put /etc/apache2/sites-enabled/app.conf "<VirtualHost *:443>
 put /etc/apache2/mods-enabled/info.load "LoadModule info_module /usr/lib/apache2/modules/mod_info.so"
 put /etc/apache2/mods-enabled/status.load "LoadModule status_module /usr/lib/apache2/modules/mod_status.so"
 run_apache
-assert_contains "ServerTokens not set → INFO (Full)" "$findings" $'INFO\tApache reveals version/OS (ServerTokens Full'
+assert_contains "ServerTokens commented out → INFO (Full)" "$findings" $'INFO\tApache reveals version/OS (ServerTokens Full'
 assert_contains "ServerSignature On → INFO"      "$findings" $'INFO\tApache ServerSignature On'
 assert_contains "TraceEnable not Off → INFO"     "$findings" $'INFO\tApache TraceEnable not Off'
 assert_contains "Options Indexes → WARN"         "$findings" $'WARN\tApache: directory listing enabled'
 assert_contains "+TLSv1 → WARN"                  "$findings" $'WARN\tApache allows SSLv3/TLSv1/TLSv1.1'
-assert_contains "SSL without HSTS → WARN"        "$findings" $'WARN\tApache: no HSTS header'
+assert_contains "HSTS commented out → WARN"      "$findings" $'WARN\tApache: no HSTS header'
 assert_contains "SSL without X-Frame-Options → WARN" "$findings" $'WARN\tApache: no X-Frame-Options'
 assert_contains "SSL without X-Content-Type-Options → WARN" "$findings" $'WARN\tApache: no X-Content-Type-Options'
 assert_contains "mod_info → WARN"                "$findings" $'WARN\tApache mod_info enabled'
 assert_contains "mod_status → INFO"              "$findings" $'INFO\tApache mod_status enabled'
 assert_contains "directives with the real path"  "$body" "/etc/apache2/sites-enabled/app.conf: SSLProtocol all -SSLv3 +TLSv1"
-assert_not_contains "comments left out"          "$body" "not set: Apache defaults"
+assert_not_contains "commented-out directives not listed" "$body" "ServerTokens Prod"
 assert_not_contains "test directory never shown" "$body$findings" "$SYSROOT"
 rm -rf "$SYSROOT"
 
-echo "-- Apache: hardened — no warnings (-Indexes and +TLSv1.2 are not matches)"
+echo "-- Apache: hardened — no warnings (-Indexes, +TLSv1.2 and AllowOverride All are not matches)"
 SYSROOT="$(mktemp -d)"
 put /etc/apache2/conf-enabled/security.conf "ServerTokens Prod
 ServerSignature Off
@@ -99,12 +101,22 @@ put /etc/apache2/sites-enabled/app.conf "<VirtualHost *:443>
     SSLEngine on
     SSLProtocol -all +TLSv1.2 +TLSv1.3
     Options -Indexes +FollowSymLinks
+    AllowOverride All
     Header always set Strict-Transport-Security \"max-age=31536000\"
     Header always set X-Frame-Options DENY
     Header always set X-Content-Type-Options nosniff
 </VirtualHost>"
 run_apache
 assert_eq "no findings at all"                   "$findings" ""
+rm -rf "$SYSROOT"
+
+echo "-- Apache: Options All (every option but MultiViews) includes directory listing"
+SYSROOT="$(mktemp -d)"
+put /etc/apache2/sites-enabled/files.conf "<Directory /srv/files/>
+    Options All
+</Directory>"
+run_apache
+assert_contains "Options All → WARN"             "$findings" $'WARN\tApache: directory listing enabled (Options Indexes or All)'
 rm -rf "$SYSROOT"
 
 echo "-- Apache installed, configuration not readable → skipped, nothing claimed"
@@ -115,14 +127,19 @@ assert_eq "no findings"                          "$findings" ""
 rm -rf "$SYSROOT"; SYSROOT=""
 
 echo "-- certificates: expired → CRIT, < 14 days → CRIT, < 30 days → WARN, otherwise OK"
+# The certificate tests need openssl (so does the scan itself): say so clearly instead of failing obscurely.
+if ! command -v openssl >/dev/null 2>&1; then bad "certificates: openssl is not installed"; finish; exit; fi
+mkcert() {   # mkcert FILE CN DAYS — self-signed test certificate, valid for DAYS days from now
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout /dev/null \
+    -subj "/CN=$2" -days "$3" -out "$1" 2>/dev/null || bad "certificates: openssl could not make a test certificate"
+}
 # openssl cannot make a certificate that is already expired (-not_after needs OpenSSL 3.4+), so the
 # certificates are valid for N days from now and the scan pretends that "now" is 10 days later.
 C="$(new_collected)"; mkdir "$C/certs"
 i=0
 for spec in "expired.example.com 1" "crit.example.com 15" "warn.example.com 30" "ok.example.com 400"; do
   read -r cn days <<<"$spec"; i=$((i + 1))
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout /dev/null \
-    -subj "/CN=$cn" -days "$days" -out "$C/certs/$i.pem" 2>/dev/null
+  mkcert "$C/certs/$i.pem" "$cn" "$days"
   echo "$i|/etc/ssl/$cn.pem" >> "$C/certs/index.txt"
 done
 has() { return 1; }   # no nginx, no Apache: only the certificates part runs
@@ -135,5 +152,19 @@ assert_contains "~20 days left → WARN"           "$findings" $'WARN\tCertifica
 assert_contains "~390 days left → OK"            "$findings" $'OK\tCertificate ok.example.com valid for 3'
 assert_contains "table row: file and CN"        "$body" "| /etc/ssl/ok.example.com.pem | ok.example.com"
 rm -rf "$C"
+
+echo "-- certificate named in a fake Apache configuration: read under SYSROOT, shown with its real path"
+SYSROOT="$(mktemp -d)"; C=""
+has() { case "$1" in apache2) return 0 ;; nginx|httpd) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
+put /etc/apache2/sites-enabled/app.conf "<VirtualHost *:443>
+    SSLEngine on
+    SSLCertificateFile /etc/ssl/certs/app.pem
+</VirtualHost>"
+mkdir -p "$SYSROOT/etc/ssl/certs"; mkcert "$SYSROOT/etc/ssl/certs/app.pem" sysroot.example.com 400
+reset_state; SECTION="10. Web & TLS"; section_web 2>/dev/null; close_section
+body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"
+assert_contains "read under SYSROOT, real path shown" "$body" "| /etc/ssl/certs/app.pem | sysroot.example.com"
+assert_contains "... and checked"                "$findings" $'OK\tCertificate sysroot.example.com valid for'
+rm -rf "$SYSROOT"; SYSROOT=""
 
 finish

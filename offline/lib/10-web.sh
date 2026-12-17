@@ -23,7 +23,8 @@ web_apache() {   # Apache: selected directives and checks — never the full con
   v="$(grep -ioE ': ServerSignature[[:space:]]+[A-Za-z]+' "$cfg" | tail -n1 | awk '{ print $NF }')"
   [[ "${v,,}" == off ]] || finding INFO f_ap_signature "${v:-On}"
   grep -qiE ': TraceEnable[[:space:]]+Off' "$cfg" || finding INFO f_ap_trace
-  grep -qiE ': Options[^#]*[[:space:]+]Indexes' "$cfg" && finding WARN f_ap_indexes
+  # Options All = every option except MultiViews, so Indexes too
+  grep -qiE ': Options[^#]*[[:space:]+](Indexes|All([[:space:]]|$))' "$cfg" && finding WARN f_ap_indexes
   grep -iE ': SSLProtocol' "$cfg" | grep -qE '[[:space:]+](SSLv3|TLSv1|TLSv1\.1)([[:space:]]|$)' && finding WARN f_old_tls Apache
   [[ -e "$conf/mods-enabled/info.load" ]] && finding WARN f_ap_info
   [[ -e "$conf/mods-enabled/status.load" ]] && finding INFO f_ap_status
@@ -83,7 +84,7 @@ section_web() {
   if cf certs/index.txt; then
     while IFS='|' read -r i f; do echo "$C/certs/$i.pem|$f"; done < "$C/certs/index.txt" >> "$TMPD/certlist.txt"
   else
-    sort -u "$TMPD/certs.txt" | while read -r f; do echo "$f|$f"; done >> "$TMPD/certlist.txt"
+    sort -u "$TMPD/certs.txt" | while read -r f; do echo "$SYSROOT$f|$f"; done >> "$TMPD/certlist.txt"
   fi
   [[ -s "$TMPD/certlist.txt" ]] || return 0
   h3 "$(m h3_certs)"
