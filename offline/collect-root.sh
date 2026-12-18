@@ -87,8 +87,11 @@ mkdir -p "$OUT/certs"; i=0
 done > "$OUT/certs/index.txt"
 
 # --- databases: pg_hba = number of "trust" rules for network connections; Redis = bind / protected-mode / password set? ---
+# pg_hba: a line ending in \ goes on in the next one; "#" outside double quotes starts a comment, also right after
+# a value; the method is the last field without "=" (options follow it). The same program is in lib/11-databases.sh.
+HBA_TRUST='{ sub(/\r$/, "") } /\\$/ { r = r substr($0, 1, length($0) - 1); next } { $0 = r $0; r = ""; q = 0; L = length($0); for (i = 1; i <= L; i++) { c = substr($0, i, 1); if (c == "\"") q = !q; else if (c == "#" && !q) { $0 = substr($0, 1, i - 1); break } } m = ""; for (i = NF; i > 4; i--) if ($i !~ /=/) { m = $i; break } if ($1 ~ /^host/ && m == "trust") n++ } END { print n + 0 }'
 for f in /etc/postgresql/*/*/pg_hba.conf; do
-  [[ -f "$f" ]] && echo "$f|$(awk '!/^[[:space:]]*#/ && ($1 ~ /^host/) && ($NF == "trust" || $(NF-1) == "trust")' "$f" 2>/dev/null | grep -c .)"
+  [[ -f "$f" ]] && echo "$f|$(awk "$HBA_TRUST" "$f" 2>/dev/null)"
 done > "$OUT/pg_hba.txt"
 for f in /etc/redis/redis.conf /etc/redis.conf; do
   [[ -f "$f" ]] || continue

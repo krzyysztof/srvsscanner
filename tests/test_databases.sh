@@ -23,6 +23,7 @@ put /etc/postgresql/16/main/pg_hba.conf "local   all all               trust
 host    all all 0.0.0.0/0     trust
 hostssl all all ::/0          trust
 # host  all all 10.0.0.0/8    trust
+host    all all 10.0.0.0/8    trust # internal network
 host    all all 127.0.0.1/32  scram-sha-256"
 put /etc/mysql/my.cnf "[client]
 password = FakeClientPass1
@@ -42,7 +43,7 @@ put /etc/mongod.conf "net:
 run
 assert_contains "PostgreSQL on * without SSL → WARN" "$findings" $'WARN\tPostgreSQL listens on all interfaces without SSL (/etc/postgresql/16/main/postgresql.conf)'
 assert_contains "md5 passwords → INFO"           "$findings" $'INFO\t'"$(m f_pg_md5)"
-assert_contains "2 network trust rules → CRIT"   "$findings" $'CRIT\tPostgreSQL (/etc/postgresql/16/main/pg_hba.conf): 2 trust rules'
+assert_contains "3 network trust rules → CRIT"   "$findings" $'CRIT\tPostgreSQL (/etc/postgresql/16/main/pg_hba.conf): 3 trust rules'
 assert_contains "MySQL on 0.0.0.0 → WARN"        "$findings" $'WARN\tMySQL listens on all interfaces (bind-address 0.0.0.0)'
 assert_contains "local_infile → WARN"            "$findings" $'WARN\tMySQL local_infile enabled'
 assert_contains "skip-grant-tables → CRIT"       "$findings" $'CRIT\tMySQL skip-grant-tables'
@@ -117,5 +118,22 @@ SYSROOT="$(mktemp -d)"; C=""
 run
 assert_contains "says there are none"            "$body" "No database servers installed on the host"
 rm -rf "$SYSROOT"
+
+echo "-- collect-root.sh: trust rules for network connections in pg_hba.conf"
+HBA_TRUST="$(sed -nE "s/^HBA_TRUST='(.*)'$/\1/p" "$ROOT/offline/collect-root.sh")"
+assert_eq "the same rule in lib/11-databases.sh" \
+  "$(sed -nE "s/^HBA_TRUST='(.*)'$/\1/p" "$ROOT/offline/lib/11-databases.sh")" "$HBA_TRUST"
+hba() { printf '%b' "$1" | awk "$HBA_TRUST"; }   # hba LINES (with \n escapes) → number of trust rules
+assert_eq "trust → 1"                            "$(hba 'host all all 0.0.0.0/0 trust\n')" 1
+assert_eq "trust, then a comment → 1"            "$(hba 'host all all 10.0.0.0/8 trust # internal network\n')" 1
+assert_eq "a comment ending in trust → 0"        "$(hba 'host all all 0.0.0.0/0 scram-sha-256 # was trust\n')" 0
+assert_eq "a comment without a space → 1"        "$(hba 'host all all 0.0.0.0/0 trust#internal\n')" 1
+assert_eq "# inside quotes is not a comment → 1" "$(hba "host \"db # 1\" all 0.0.0.0/0 trust\n")" 1
+assert_eq "address and mask → 1"                 "$(hba 'host all all 192.168.1.0 255.255.255.0 trust\n')" 1
+assert_eq "trust with an option → 1"             "$(hba 'hostssl all all ::/0 trust clientcert=verify-full\n')" 1
+assert_eq "line continued with a backslash → 1"  "$(hba 'host all all 0.0.0.0/0 \\\n    trust\n')" 1
+assert_eq "Windows line ends → 1"                "$(hba 'host all all 0.0.0.0/0 trust\r\n')" 1
+assert_eq "local, commented out, md5 → 0"        "$(hba 'local all all trust\n# host all all 0.0.0.0/0 trust\nhost all all 0.0.0.0/0 md5\n')" 0
+assert_eq "three rules → 3"                      "$(hba 'host all all 0.0.0.0/0 trust\nhost all all ::/0 trust\nhostnossl all all 10.0.0.0/8 trust\n')" 3
 
 finish

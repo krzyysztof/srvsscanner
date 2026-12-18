@@ -18,6 +18,10 @@ any_addr() {
 }
 pg_on() { [[ "${1,,}" =~ ^(on|1|t|tr|tru|true|y|ye|yes)$ ]]; }   # PostgreSQL boolean: on/true/yes/1 or a prefix
 
+# pg_hba.conf → number of "trust" rules for network connections (login without a password). The same program is
+# in collect-root.sh, which sources nothing; tests/test_databases.sh keeps the two equal.
+HBA_TRUST='{ sub(/\r$/, "") } /\\$/ { r = r substr($0, 1, length($0) - 1); next } { $0 = r $0; r = ""; q = 0; L = length($0); for (i = 1; i <= L; i++) { c = substr($0, i, 1); if (c == "\"") q = !q; else if (c == "#" && !q) { $0 = substr($0, 1, i - 1); break } } m = ""; for (i = NF; i > 4; i--) if ($i !~ /=/) { m = $i; break } if ($1 ~ /^host/ && m == "trust") n++ } END { print n + 0 }'
+
 section_databases() {
   h2 "$(m s_databases)"
   local found=0 f v k
@@ -38,8 +42,8 @@ section_databases() {
     fi
     hba="${show%/postgresql.conf}/pg_hba.conf"
     if cf pg_hba.txt; then bad="$(awk -F'|' -v f="$hba" '$1 == f { print $2 }' "$C/pg_hba.txt")"
-    elif [[ -r "$SYSROOT$hba" ]]; then   # connection type and method only — the file holds no passwords
-      bad="$(awk '!/^[[:space:]]*#/ && ($1 ~ /^host/) && ($NF == "trust" || $(NF-1) == "trust")' "$SYSROOT$hba" | grep -c .)"
+    elif [[ -r "$SYSROOT$hba" ]]; then   # only a number leaves the file (options may hold LDAP/RADIUS passwords)
+      bad="$(awk "$HBA_TRUST" "$SYSROOT$hba")"
     else bad=""; fi
     [[ "${bad:-0}" -gt 0 ]] && finding CRIT f_pg_trust "$hba" "$bad"
   done
