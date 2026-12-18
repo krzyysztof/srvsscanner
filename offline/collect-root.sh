@@ -87,8 +87,26 @@ getent passwd | awk -F: '{ print $1, $6 }' | key_types > "$OUT/keys.txt"
 has journalctl && timeout 60 journalctl --since=-24h -q --no-pager -u ssh -u sshd 2>/dev/null \
   | grep -cE 'Failed (password|publickey)|Invalid user' > "$OUT/ssh_fails.txt"
 
-# --- accounts: NOPASSWD rules; accounts without a password (status only, hashes are never read) ---
-grep -rhsE '^[^#]*NOPASSWD' /etc/sudoers /etc/sudoers.d/ | sed -E 's/[[:space:]]+/ /g' > "$OUT/nopasswd.txt"
+# --- accounts: sudo without a password; accounts without a password (status only, hashes are never read) ---
+# The files sudo reads: the main one and those its @include / @includedir lines name (also #include / #includedir),
+# without names that contain "." or end in "~" (sudo skips them: backups of editors and packages).
+sudo_files() {   # $1 = main sudoers file
+  local k p f
+  [[ -f "$1" ]] || return 0
+  echo "$1"
+  sed -nE 's/^[[:space:]]*[@#](include|includedir)[[:space:]]+([^[:space:]]+)[[:space:]]*$/\1 \2/p' "$1" | while read -r k p; do
+    [[ "$p" == /* ]] || p="${1%/*}/$p"
+    if [[ "$k" == include ]]; then [[ -f "$p" ]] && echo "$p"; continue; fi
+    for f in "$p"/*; do
+      if [[ -f "$f" && "${f##*/}" != *.* && "${f##*/}" != *~ ]]; then echo "$f"; fi
+    done
+  done
+}
+# "#" starts a comment unless digits follow (#1000 is a user ID, also in "(#0)"); a line ending in "\" goes on in the
+# next one. Kept: rules with the NOPASSWD tag and Defaults that turn authenticate off (sudo-rs ignores that flag).
+SUDO_NOPW='{ sub(/\r$/, "") } FNR == 1 { r = "" } /\\$/ { r = r substr($0, 1, length($0) - 1); next } { $0 = r $0; r = ""; L = length($0); for (i = 1; i <= L; i++) if (substr($0, i, 1) == "#" && substr($0, i + 1, 1) !~ /[0-9]/) { $0 = substr($0, 1, i - 1); break } $1 = $1 } /(^|[^A-Za-z0-9_])NOPASSWD *:/ || ($1 ~ /^Defaults([:@!>]|$)/ && /! *authenticate([^A-Za-z0-9_]|$)/) { if (!seen[$0]++) print }'
+mapfile -t sf < <(sudo_files /etc/sudoers; sudo_files /etc/sudoers-rs)   # sudo-rs reads sudoers-rs if it exists
+{ (( ${#sf[@]} )) && timeout 30 awk "$SUDO_NOPW" "${sf[@]}" < /dev/null 2>/dev/null; } > "$OUT/nopasswd.txt"
 timeout 30 passwd -S -a 2>/dev/null | awk '$2 == "NP" { print $1 }' > "$OUT/no_password.txt"
 
 # --- fail2ban: counters only, never the banned IP list ---
