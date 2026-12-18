@@ -5,7 +5,7 @@
 # Runs a fixed list of read-only commands, keeps only what the report needs and saves it to a fresh
 # directory owned by the calling user. No parsing, no report, no network, no other files are sourced.
 # Filtered HERE, before anything leaves root: no fail2ban IP lists, no password hashes, no Redis password,
-# no full nginx configuration, no private keys (only their permissions), certificates without any key.
+# no full nginx or sshd configuration, no private keys (only their permissions), certificates without any key.
 #
 # Normally started by srvsscanner.sh (sudo asks for the password once). Manual use:
 #   sudo ./collect-root.sh             prints the directory with collected data
@@ -47,6 +47,32 @@ INPUT_IPT='/^-P INPUT DROP/ || (/ -j (DROP|REJECT)/ && !/ -s /){n++} END{print n
 # --- SSH: effective config; authorized_keys as type and bits only; failed logins as a number ---
 sshd_bin="$(command -v sshd || echo /usr/sbin/sshd)"
 [[ -x "$sshd_bin" ]] && c sshd.txt "$sshd_bin" -T
+# sshd -T leaves out Match blocks: their login settings as "condition<TAB>setting value", nothing else (ForceCommand
+# may hold a token). A block ends at the next Match or at the end of its file (sshd restores the state after an
+# Include). Match all is in sshd -T, and what it sets first stays for everyone, also in the blocks after it.
+ssh_match() {   # $1 = file, $2 = condition it starts in ("*" = Match all), $3 = files above it (an Include loop stops)
+  local b="${2#\*}" cond="$2" kw val p f; local -a pats
+  while read -r kw val; do
+    case "${kw,,}" in
+      match) if [[ "${val,,}" != all ]]; then cond="${b:+$b }$val"; else cond="${b:-*}"; fi ;;
+      include) read -ra pats <<<"${val//\"/}"
+        for p in "${pats[@]}"; do
+          [[ "$p" == /* ]] || p="$ssh_dir/$p"
+          while IFS= read -r f; do   # normal files only: a pipe or a kernel file would never end
+            f="$(readlink -f -- "$f")" || continue
+            if [[ -f "$f" && "$f" != /proc/* && "$f" != /sys/* && "$3" != *"|$f|"* ]]; then ssh_match "$f" "$cond" "$3|$f|"; fi
+          done < <(compgen -G "$p")
+        done ;;
+      passwordauthentication|kbdinteractiveauthentication|challengeresponseauthentication|permitrootlogin|permitemptypasswords|authenticationmethods)
+        kw="${kw,,}"; kw="${kw/#challengeresponse/kbdinteractive}"
+        if [[ "$cond" == "*" ]]; then ssh_all+="$kw "
+        elif [[ -n "$cond" && "$ssh_all" != *" $kw "* ]]; then printf '%s\t%s %s\n' "$cond" "$kw" "${val,,}"; fi ;;
+    esac
+  done < <(sed -E 's/\r$//; s/^[[:space:]]+//; s/^([^[:space:]=]+)[[:space:]]*=[[:space:]]*/\1 /; s/(^|[[:space:]])#.*//; s/[[:space:]]+/ /g' "$1" 2>/dev/null)
+}
+if [[ -x "$sshd_bin" ]]; then
+  ssh_dir=/etc/ssh ssh_all=" "; ssh_match /etc/ssh/sshd_config "" "|/etc/ssh/sshd_config|" > "$OUT/sshd_match.txt"
+fi
 # The account owns these files and may make them links to anything: never kernel files (/proc/kmsg never ends).
 key_types() {   # "account home" lines → account|type|bits
   local name home f r

@@ -3,7 +3,26 @@
 
 # --- 6. SSH -----------------------------------------------------------------------------------------
 
-PRL=""   # effective PermitRootLogin
+PRL=""   # effective PermitRootLogin (the most open one, when a Match block opens more)
+
+# What these values let in: root_yes, root_key, empty, pw, kbd. A password counts only when it is enough alone:
+# AuthenticationMethods "publickey,password" wants a key and then a password ("-" or nothing = any).
+ssh_risks() {   # $1 PermitRootLogin $2 PermitEmptyPasswords $3 PasswordAuthentication $4 KbdInteractive… $5 UsePAM $6 AuthenticationMethods
+  local r=" " l pwl=0 kbl=0 m="${6:-any}"; local -a lists
+  case "$1" in yes) r+="root_yes " ;; without-password|prohibit-password) r+="root_key " ;; esac
+  [[ "$2" == yes ]] && r+="empty "
+  [[ "$m" == - ]] && m=any
+  read -ra lists <<<"$m"
+  for l in "${lists[@]}"; do   # each list is one way in, and it needs all its methods
+    [[ "$l" == any ]] && { pwl=1; kbl=1; continue; }
+    [[ ",$l," =~ ,(publickey|hostbased|gssapi-with-mic)(:[^,]*)?, ]] && continue
+    [[ ",$l," == *,password,* ]] && pwl=1
+    [[ ",$l," =~ ,keyboard-interactive(:[^,]*)?, ]] && kbl=1
+  done
+  [[ "$3" == yes ]] && (( pwl )) && r+="pw "
+  [[ "$4" == yes && "$5" == yes ]] && (( kbl )) && r+="kbd "
+  printf '%s' "$r"
+}
 
 section_ssh() {
   h2 "$(m s_ssh)"
@@ -28,17 +47,48 @@ section_ssh() {
       done
       sv() { awk -v k="$1" '$1 == k { print $2; exit }' "$TMPD/sshd.txt"; }
       PRL="$(sv permitrootlogin)"
-      case "$PRL" in
-        yes) finding CRIT f_root_login ;;
-        without-password|prohibit-password) finding WARN f_root_key "$PRL" ;;
-        no) finding OK f_root_off ;;
-      esac
-      [[ "$(sv permitemptypasswords)" == yes ]] && finding CRIT f_empty_pw
-      local pw kbd
-      pw="$(sv passwordauthentication)"; kbd="$(sv kbdinteractiveauthentication)"
-      [[ "$pw" == yes ]] && finding WARN f_ssh_pw
-      [[ "$kbd" == yes && "$(sv usepam)" == yes ]] && finding WARN f_ssh_kbd
-      [[ "$pw" == no && "$kbd" != yes ]] && finding OK f_ssh_keys_only
+      local emp pw kbd pam am g opened="" cond kv x v1 v2 v3 v4 v5
+      emp="$(sv permitemptypasswords)"; pw="$(sv passwordauthentication)"; kbd="$(sv kbdinteractiveauthentication)"
+      pam="$(sv usepam)"; am="$(awk '$1 == "authenticationmethods" { $1 = ""; sub(/^ /, ""); print; exit }' "$TMPD/sshd.txt")"
+      g="$(ssh_risks "$PRL" "$emp" "$pw" "$kbd" "$pam" "$am")"
+      [[ "$g" == *" root_yes "* ]] && finding CRIT f_root_login
+      [[ "$g" == *" root_key "* ]] && finding WARN f_root_key "$PRL"
+      [[ "$g" == *" empty "* ]] && finding CRIT f_empty_pw
+      [[ "$g" == *" pw "* ]] && finding WARN f_ssh_pw
+      [[ "$g" == *" kbd "* ]] && finding WARN f_ssh_kbd
+      # Match blocks (sshd -T leaves them out): a condition's own values over the global ones; a finding only for
+      # what it opens more than the global settings. The first value of a setting wins.
+      if cf sshd_match.txt && [[ -s "$C/sshd_match.txt" ]]; then
+        h3 "$(m h3_sshd_match)"
+        header "$(m h_condition)" "$(m h_setting)" "$(m h_value)"
+        awk -F'\t' '{ k = $2; sub(/ .*/, "", k) } !seen[$1, k]++' "$C/sshd_match.txt" > "$TMPD/sshd_match.txt"
+        while IFS=$'\t' read -r cond kv; do row "$cond" "${kv%% *}" "${kv#* }"; done < "$TMPD/sshd_match.txt"
+        while IFS=$'\t' read -r cond v1 v2 v3 v4 v5; do
+          for x in $(ssh_risks "$v1" "$v2" "$v3" "$v4" "$pam" "$v5"); do
+            [[ "$g" == *" $x "* || ( "$x" == root_key && "$g" == *" root_yes "* ) ]] && continue
+            opened+=" $x"
+            case "$x" in
+              root_yes) finding CRIT f_root_login_m "$cond"; PRL=yes ;;
+              root_key) finding WARN f_root_key_m "$cond" "$v1"; [[ "$PRL" == yes ]] || PRL="$v1" ;;
+              empty) finding CRIT f_empty_pw_m "$cond" ;;
+              pw) finding WARN f_ssh_pw_m "$cond" ;;
+              kbd) finding WARN f_ssh_kbd_m "$cond" ;;
+            esac
+          done
+        done < <(SSH_G="${PRL:--}"$'\t'"${emp:--}"$'\t'"${pw:--}"$'\t'"${kbd:--}"$'\t'"${am:--}" awk -F'\t' '
+          BEGIN { n = split("permitrootlogin permitemptypasswords passwordauthentication kbdinteractiveauthentication authenticationmethods", K, " ")
+                  split(ENVIRON["SSH_G"], G, "\t") }
+          { k = $2; sub(/ .*/, "", k); v = $2; sub(/^[^ ]* */, "", v)
+            if (!($1 in seen)) { seen[$1] = 1; o[++c] = $1 }
+            if (v != "" && !(($1, k) in val)) val[$1, k] = v }
+          END { for (i = 1; i <= c; i++) { l = o[i]
+                  for (j = 1; j <= n; j++) l = l "\t" (((o[i], K[j]) in val) ? val[o[i], K[j]] : G[j])
+                  print l } }' "$TMPD/sshd_match.txt")
+      fi
+      [[ "$PRL" == no ]] && finding OK f_root_off
+      if [[ "$g$opened " != *" pw "* && "$g$opened " != *" kbd "* ]]; then
+        if [[ -z "$am" || "$am" == any ]]; then finding OK f_ssh_keys_only; else finding OK f_ssh_key_needed "$am"; fi
+      fi
       [[ -z "$(sv allowusers)$(sv allowgroups)" ]] && finding INFO f_no_allowusers
       v="$(sv maxauthtries)"; [[ "$v" =~ ^[0-9]+$ ]] && (( v > 6 )) && finding INFO f_maxauthtries "$v"
       [[ "$(sv x11forwarding)" == yes ]] && finding INFO f_x11
