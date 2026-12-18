@@ -90,7 +90,7 @@ M[h_banned_now]='Banned now'; M[h_banned_total]='Banned total'; M[h_failed_total
 M[h_container]='Container'; M[h_image]='Image'; M[h_restarts]='Restarts'; M[h_user]='User'; M[h_ports]='Ports'
 M[h_ram_limit]='RAM limit'; M[h_created]='Created'; M[h_age_days]='Age (days)'; M[h_size]='Size'; M[h_in_use]='In use'
 M[h_network]='Network'; M[h_internal]='Internal'; M[h_issuer]='Issuer'; M[h_valid_until]='Valid until'; M[h_days]='Days'
-M[h_key]='Key'; M[h_directory]='Directory'; M[h_branch]='Branch'; M[h_date]='Date'; M[h_changed]='Changed files'
+M[h_key]='Key'; M[h_used_by]='Used by'; M[h_directory]='Directory'; M[h_branch]='Branch'; M[h_date]='Date'; M[h_changed]='Changed files'
 M[h_direct_dep]='Direct dependency'; M[h_owner]='Owner'; M[h_mode]='Mode'; M[h_notes]='Notes'; M[h_scripts]='Scripts'
 M[h_recommended]='Recommended'
 
@@ -281,6 +281,8 @@ M[f_ap_status]='Apache mod_status enabled — make sure /server-status is Requir
 M[f_cert_expired]='Certificate %s expired (%s)'
 M[f_cert_soon]='Certificate %s expires in %s days'
 M[f_cert_ok]='Certificate %s valid for %s days'
+M[f_cert_unused_expired]='Certificate %s expired (%s) — not used by nginx or Apache; if unneeded, delete it (certbot delete)'
+M[f_cert_unused_soon]='Certificate %s expires in %s days — not used by nginx or Apache; if unneeded, delete it (certbot delete)'
 
 # --- 11. Databases ---
 M[s_databases]='11. Databases (host)'

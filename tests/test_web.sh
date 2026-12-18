@@ -163,31 +163,70 @@ assert_contains "skipped, with the reason"       "$(cat "$SKIPPED")" "Apache con
 assert_eq "no findings"                          "$findings" ""
 rm -rf "$SYSROOT"; SYSROOT=""
 
-echo "-- certificates: expired → CRIT, < 14 days → CRIT, < 30 days → WARN, otherwise OK"
+echo "-- certificates nginx uses: expired → CRIT, < 14 days → CRIT, < 30 days → WARN, otherwise OK"
 # The certificate tests need openssl (so does the scan itself): say so clearly instead of failing obscurely.
 if ! command -v openssl >/dev/null 2>&1; then bad "certificates: openssl is not installed"; finish; exit; fi
 mkcert() {   # mkcert FILE CN DAYS — self-signed test certificate, valid for DAYS days from now
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout /dev/null \
     -subj "/CN=$2" -days "$3" -out "$1" 2>/dev/null || bad "certificates: openssl could not make a test certificate"
 }
+web() { reset_state; SECTION="10. Web & TLS"; section_web 2>/dev/null; close_section
+        body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"; }
+row_of() { grep -F "| $1 |" <<<"$body"; }   # the table row that starts with these paths
 # openssl cannot make a certificate that is already expired (-not_after needs OpenSSL 3.4+), so the
 # certificates are valid for N days from now and the scan pretends that "now" is 10 days later.
 C="$(new_collected)"; mkdir "$C/certs"
+printf '%s\n' '# configuration file /etc/nginx/sites-enabled/app:' 'listen 443 ssl;' > "$C/nginx.txt"
 i=0
 for spec in "expired.example.com 1" "crit.example.com 15" "warn.example.com 30" "ok.example.com 400"; do
   read -r cn days <<<"$spec"; i=$((i + 1))
   mkcert "$C/certs/$i.pem" "$cn" "$days"
   echo "$i|/etc/ssl/$cn.pem" >> "$C/certs/index.txt"
+  echo "ssl_certificate /etc/ssl/$cn.pem;" >> "$C/nginx.txt"
 done
-has() { return 1; }   # no nginx, no Apache: only the certificates part runs
+has() { [[ "$1" == nginx ]]; }   # nginx (the fake data above), no Apache
 NOW=$(( $(date +%s) + 10 * 86400 ))
-reset_state; SECTION="10. Web & TLS"; section_web 2>/dev/null; close_section
-body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"
+web
 assert_contains "expired → CRIT"                "$findings" $'CRIT\tCertificate expired.example.com expired'
 assert_contains "~5 days left → CRIT"            "$findings" $'CRIT\tCertificate crit.example.com expires in '
 assert_contains "~20 days left → WARN"           "$findings" $'WARN\tCertificate warn.example.com expires in '
 assert_contains "~390 days left → OK"            "$findings" $'OK\tCertificate ok.example.com valid for 3'
 assert_contains "table row: file and CN"        "$body" "| /etc/ssl/ok.example.com.pem | ok.example.com"
+assert_contains "... and who uses it"           "$(row_of /etc/ssl/ok.example.com.pem)" "| nginx |"
+rm -rf "$C"
+
+echo "-- the same certificate under two paths (nginx: fullchain.pem, certbot: live/*/cert.pem) → one row, one finding"
+C="$(new_collected)"; mkdir "$C/certs"; L=/etc/letsencrypt/live/a.example.com
+mkcert "$C/certs/1.pem" a.example.com 20; cp "$C/certs/1.pem" "$C/certs/2.pem"   # the collector copies the first one
+printf '%s\n' "1|$L/cert.pem" "2|$L/fullchain.pem" > "$C/certs/index.txt"
+printf '%s\n' '# configuration file /etc/nginx/sites-enabled/a:' "ssl_certificate $L/fullchain.pem;" > "$C/nginx.txt"
+web
+assert_contains "one row, the path nginx uses first" "$body" "| $L/fullchain.pem, $L/cert.pem | a.example.com"
+assert_contains "... used by nginx"             "$(row_of "$L/fullchain.pem, $L/cert.pem")" "| nginx |"
+assert_eq "one finding for it"                  "$(grep -c 'Certificate a.example.com' <<<"$findings")" 1
+assert_contains "used, ~10 days left → CRIT"     "$findings" $'CRIT\tCertificate a.example.com expires in '
+rm -rf "$C"
+
+echo "-- certificates neither nginx nor Apache uses (certbot renews, and keeps, every one it has) → at most WARN"
+C="$(new_collected)"; mkdir "$C/certs"; L=/etc/letsencrypt/live
+mkcert "$C/certs/1.pem" old.example.com 1; mkcert "$C/certs/2.pem" soon.example.com 15
+mkcert "$C/certs/3.pem" fine.example.com 400
+printf '%s\n' "1|$L/old.example.com/cert.pem" "2|$L/soon.example.com/cert.pem" "3|$L/fine.example.com/cert.pem" \
+  > "$C/certs/index.txt"
+printf '%s\n' '# configuration file /etc/nginx/nginx.conf:' 'server_tokens off;' > "$C/nginx.txt"
+web
+assert_contains "expired, unused → WARN, with what to do" "$findings" \
+  $'WARN\tCertificate old.example.com expired'
+assert_contains "... and why it is only a WARN" "$findings" \
+  "— not used by nginx or Apache; if unneeded, delete it (certbot delete)"
+assert_contains "~5 days left, unused → WARN"    "$findings" $'WARN\tCertificate soon.example.com expires in '
+assert_not_contains "never CRIT"                "$findings" "CRIT"
+assert_contains "valid → OK"                    "$findings" $'OK\tCertificate fine.example.com valid for'
+assert_contains "the table says nothing here uses it" "$(row_of "$L/old.example.com/cert.pem")" "| — |"
+: > "$C/nginx.txt"   # nginx -T failed: who uses which certificate is unknown
+web
+assert_contains "configuration not read: counts as used → CRIT" "$findings" $'CRIT\tCertificate old.example.com expired'
+assert_contains "the table says it is unknown"  "$(row_of "$L/old.example.com/cert.pem")" "| ? |"
 rm -rf "$C"
 
 echo "-- certificate named in a fake Apache configuration: read under SYSROOT, shown with its real path"
@@ -202,6 +241,7 @@ reset_state; SECTION="10. Web & TLS"; section_web 2>/dev/null; close_section
 body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"
 assert_contains "read under SYSROOT, real path shown" "$body" "| /etc/ssl/certs/app.pem | sysroot.example.com"
 assert_contains "... and checked"                "$findings" $'OK\tCertificate sysroot.example.com valid for'
+assert_contains "... used by Apache"            "$(grep -F '| /etc/ssl/certs/app.pem |' <<<"$body")" "| Apache |"
 rm -rf "$SYSROOT"; SYSROOT=""
 
 finish

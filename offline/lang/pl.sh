@@ -89,7 +89,7 @@ M[h_banned_now]='Zablokowane teraz'; M[h_banned_total]='Zablokowane łącznie'; 
 M[h_container]='Kontener'; M[h_image]='Obraz'; M[h_restarts]='Restarty'; M[h_user]='Użytkownik'; M[h_ports]='Porty'
 M[h_ram_limit]='Limit RAM'; M[h_created]='Utworzony'; M[h_age_days]='Wiek (dni)'; M[h_size]='Rozmiar'; M[h_in_use]='Używany'
 M[h_network]='Sieć'; M[h_internal]='Wewnętrzna'; M[h_issuer]='Wystawca'; M[h_valid_until]='Ważny do'; M[h_days]='Dni'
-M[h_key]='Klucz'; M[h_directory]='Katalog'; M[h_branch]='Gałąź'; M[h_date]='Data'; M[h_changed]='Zmienione pliki'
+M[h_key]='Klucz'; M[h_used_by]='Używa'; M[h_directory]='Katalog'; M[h_branch]='Gałąź'; M[h_date]='Data'; M[h_changed]='Zmienione pliki'
 M[h_direct_dep]='Zależność bezpośrednia'; M[h_owner]='Właściciel'; M[h_mode]='Prawa'; M[h_notes]='Uwagi'; M[h_scripts]='Skrypty'
 M[h_recommended]='Zalecana'
 
@@ -280,6 +280,8 @@ M[f_ap_status]='Apache mod_status włączony — /server-status tylko Require lo
 M[f_cert_expired]='Certyfikat %s wygasł (%s)'
 M[f_cert_soon]='Certyfikat %s wygasa za %s dni'
 M[f_cert_ok]='Certyfikat %s ważny %s dni'
+M[f_cert_unused_expired]='Certyfikat %s wygasł (%s) — nie używa go nginx ani Apache; jeśli zbędny, usuń go (certbot delete)'
+M[f_cert_unused_soon]='Certyfikat %s wygasa za %s dni — nie używa go nginx ani Apache; jeśli zbędny, usuń go (certbot delete)'
 
 # --- 11. Bazy danych ---
 M[s_databases]='11. Bazy danych (host)'
