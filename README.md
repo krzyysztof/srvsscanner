@@ -77,14 +77,17 @@ trap secrets that must never reach the report.
   - process command lines,
   - full web server or database configs (selected keys only; MySQL `debian.cnf` is skipped, Redis password only as set/not set).
 - **Redaction filter** over the whole report: passwords, tokens, keys, credentials in URLs and command options,
-  sensitive web-server headers, chat webhooks. It removes only what looks like a key, so a key marker in a file name
+  sensitive web-server headers, chat webhooks, cron monitoring links. It removes only what looks like a key, so a key marker in a file name
   can't hide the rest of the report.
 - **Names from outside**: what other accounts or container images choose (process and file names, USER, VOLUME paths,
   labels, `os-release`) is only ever data: it can't run as a command, shift the report's columns or add links, images
   or HTML to the report, and it reaches your terminal and the report without control characters.
 - **Crontabs** of all accounts leave root as they are, into a directory only your account can read (srvsscanner
-  deletes it at the end; after a manual `collect-root.sh`, delete it yourself); secrets in them are masked by the filter.
-- **Shortened identifiers**: IPs (`203.0.113.x`), domains, hostname, personal accounts (`dep***`).
+  deletes it at the end; after a manual `collect-root.sh`, delete it yourself). Variables set in them show no values
+  (except `SHELL`, `PATH`, `MAILTO` and the like); secrets in the commands are masked by the filter.
+- **Shortened identifiers**: IPs (`203.0.113.x`, `2a01:4f8:x::`), hostname, personal accounts and home directories
+  (`dep***`), e-mail addresses (`jan***@exa***.com`), domains (`shop.exa***.com`) — also those in links, e-mail
+  addresses and image names; public services such as github.com stay as they are.
 - The report still lists software versions — don't publish it, don't leave it on the server.
 
 ### Why not Lynis?
@@ -173,14 +176,17 @@ podłożone nazwy, dowiązania, nazwane potoki i komendy w repozytoriach, sekret
   - linii poleceń procesów,
   - pełnych konfiguracji serwerów WWW i baz (tylko wybrane klucze; `debian.cnf` MySQL pomijany, hasło Redis tylko jako ustawione/nie).
 - **Filtr maskujący** na cały raport: hasła, tokeny, klucze, dane logowania w URL-ach i opcjach komend, wrażliwe
-  nagłówki serwerów WWW, webhooki komunikatorów. Usuwa tylko to, co wygląda na klucz, więc znacznik klucza w nazwie
+  nagłówki serwerów WWW, webhooki komunikatorów, linki monitoringu crona. Usuwa tylko to, co wygląda na klucz, więc znacznik klucza w nazwie
   pliku nie ukryje reszty raportu.
 - **Nazwy z zewnątrz**: to, co wybierają inne konta albo obrazy kontenerów (nazwy procesów i plików, USER, ścieżki
   VOLUME, etykiety, `os-release`), jest zawsze tylko danymi: nie uruchomi się jako komenda, nie przesunie kolumn raportu
   i nie doda do niego linków, obrazków ani HTML, a na twój terminal i do raportu trafia bez znaków sterujących.
 - **Crontaby** wszystkich kont wychodzą od roota bez zmian, do katalogu dostępnego tylko dla twojego konta (skaner
-  usuwa go na końcu; po ręcznym `collect-root.sh` usuń go sam); sekrety w nich maskuje filtr.
-- **Skrócone identyfikatory**: IP (`203.0.113.x`), domeny, hostname, konta osobiste (`dep***`).
+  usuwa go na końcu; po ręcznym `collect-root.sh` usuń go sam). Zmienne ustawione w nich są bez wartości (poza
+  `SHELL`, `PATH`, `MAILTO` i podobnymi); sekrety w komendach maskuje filtr.
+- **Skrócone identyfikatory**: IP (`203.0.113.x`, `2a01:4f8:x::`), hostname, konta osobiste i katalogi domowe
+  (`dep***`), adresy e-mail (`jan***@exa***.com`), domeny (`shop.exa***.com`) — także te z linków, adresów e-mail
+  i nazw obrazów; publiczne serwisy, np. github.com, zostają bez zmian.
 - Raport zawiera wersje oprogramowania — nie publikuj go i nie zostawiaj na serwerze.
 
 ### Dlaczego nie Lynis?

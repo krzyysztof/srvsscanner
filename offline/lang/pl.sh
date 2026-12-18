@@ -26,7 +26,7 @@ M[report_dir]='srvsscanner-raporty'
 M[report_prefix]='raport'
 M[report_title]='Raport bezpieczeństwa: %s'
 M[report_notice]='> Bez sekretów (treść .env, klucze i zmienne środowiskowe nie są czytane; całość przeszła przez filtr).
-> IP, domeny i konta skrócone. Zawiera wersje oprogramowania — nie publikuj, nie zostawiaj na serwerze.'
+> IP, domeny, konta i adresy e-mail skrócone. Zawiera wersje oprogramowania — nie publikuj, nie zostawiaj na serwerze.'
 M[summary]='Podsumowanie'
 M[appendix]='Załączniki'
 M[skipped_title]='Pominięte'

@@ -27,7 +27,7 @@ build_report() {
   local -A cnt=()
   for l in "${LEVELS[@]}"; do cnt[$l]="$(awk -F'\t' -v p="$l" '$1 == p' "$FINDINGS" | grep -c .)"; done
   local counts; counts="$(for l in "${LEVELS[@]}"; do printf '%s: %s · ' "$(m "lvl_$l")" "${cnt[$l]}"; done)"; counts="${counts% · }"
-  prepare_anonymization
+  local raw="$TMPD/report.raw"   # first the whole text: the domains in it are shortened everywhere
   {
     echo "# $(m report_title "$(mask_name "$HOST")")"
     echo
@@ -51,8 +51,11 @@ build_report() {
     [[ -s "$SKIPPED" ]] && { echo; echo "### $(m skipped_title)"; echo; sed 's/^/- /' "$SKIPPED"; }
     mask_ips < "$BODY"
     if [[ -s "$APPENDIX" ]]; then echo; echo "## $(m appendix)"; cat "$APPENDIX"; fi   # "if": an empty appendix is no error
-  } | redact_secrets | md_masks | sed -E -f "$TMPD/anon.sed" > "$file.tmp" && mv "$file.tmp" "$file" \
-    || { rm -f "$file.tmp"; m err_write "$file" >&2; return 1; }   # never "Report: …" for a file that is not there
+  } > "$raw"
+  prepare_anonymization "$raw"
+  redact_secrets < "$raw" | md_masks | sed -E -f "$TMPD/anon.sed" > "$file.tmp" && mv "$file.tmp" "$file" \
+    || { rm -f "$file.tmp" "$raw"; m err_write "$file" >&2; return 1; }   # never "Report: …" for a file that is not there
+  rm -f "$raw"
   chmod 600 "$file"
   {
     echo

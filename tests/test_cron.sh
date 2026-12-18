@@ -17,4 +17,16 @@ assert_contains "name with Markdown: plain text"  "$body" '**\<!--x**'
 assert_not_contains "... never raw"               "$body" '**<!--x**'
 rm -rf "$C"
 
+echo "-- variables in a crontab: only the well-known ones keep their value (fake values below)"
+C="$(new_collected)"; mkdir "$C/cron"
+printf '%s\n' 'SHELL=/bin/bash' 'PATH=/usr/local/bin:/usr/bin:/bin' 'MAILTO=root' 'DB_PASS=FakePass1' \
+  'BACKUP_TARGET = "s3 bucket FakeName"' 'PATHX=FakeValue2' '0 3 * * * /usr/local/bin/backup' > "$C/cron/deploy"
+reset_state; SECTION="13. Cron"; section_cron 2>/dev/null
+body="$(cat "$BODY")"
+assert_contains "SHELL, PATH, MAILTO shown"       "$body" $'SHELL=/bin/bash\nPATH=/usr/local/bin:/usr/bin:/bin\nMAILTO=root'
+assert_contains "other values hidden"             "$body" $'DB_PASS=***\nBACKUP_TARGET = ***\nPATHX=***'
+assert_not_contains "... not shown anywhere"      "$body" "Fake"
+assert_contains "jobs shown as they are"          "$body" '0 3 * * * /usr/local/bin/backup'
+rm -rf "$C"
+
 finish

@@ -27,7 +27,7 @@ M[report_dir]='srvsscanner-reports'
 M[report_prefix]='report'
 M[report_title]='Security report: %s'
 M[report_notice]='> No secrets (.env contents, keys and environment variables are never read; everything passed a filter).
-> IPs, domains and accounts shortened. Contains software versions — do not publish, do not leave on the server.'
+> IPs, domains, accounts and e-mail addresses shortened. Contains software versions — do not publish, do not leave on the server.'
 M[summary]='Summary'
 M[appendix]='Appendix'
 M[skipped_title]='Skipped'
