@@ -22,6 +22,13 @@ pg_on() { [[ "${1,,}" =~ ^(on|1|t|tr|tru|true|y|ye|yes)$ ]]; }   # PostgreSQL bo
 # in collect-root.sh, which sources nothing; tests/test_databases.sh keeps the two equal.
 HBA_TRUST='{ sub(/\r$/, "") } /\\$/ { r = r substr($0, 1, length($0) - 1); next } { $0 = r $0; r = ""; q = 0; L = length($0); for (i = 1; i <= L; i++) { c = substr($0, i, 1); if (c == "\"") q = !q; else if (c == "#" && !q) { $0 = substr($0, 1, i - 1); break } } m = ""; for (i = NF; i > 4; i--) if ($i !~ /=/) { m = $i; break } if ($1 ~ /^host/ && m == "trust") n++ } END { print n + 0 }'
 
+# Redis: can its default user be used without a password? 0 = yes (whoever can connect is in), 1 = no (a password, or
+# the user is off), ? = the ACL file cannot be read. The last "user default" line decides (each one starts from reset:
+# off, no password), else requirepass ("" = none); with aclfile only that file counts, and without a default line
+# there Redis makes it "on nopass". The same program is in collect-root.sh; tests/test_databases.sh keeps them equal.
+REDIS_AUTH='function opn(s,   n, a, i, t, on, np) { n = split(s, a, " "); for (i = 3; i <= n; i++) { t = tolower(a[i]); gsub(/^["\047]|["\047]$/, "", t); if (t == "on") on = 1; else if (t == "off") on = 0; else if (t == "reset") { on = 0; np = 0 } else if (t == "nopass") np = 1; else if (t == "resetpass" || t ~ /^[>#]/) np = 0 } return on && np } { sub(/\r$/, ""); k = tolower($1) } k == "requirepass" { rp = ($2 == "\"\"" || $2 == "\047\047") ? "" : $2 } k == "user" && $2 == "default" { ud = $0 } k == "aclfile" { af = $2; gsub(/["\047]/, "", af) } END { if (af != "") { o = 1; while ((r = (getline l < (root af))) > 0) { split(l, w, " "); if (tolower(w[1]) == "user" && w[2] == "default") o = opn(l) } if (r < 0) { print "?"; exit } } else if (ud != "") o = opn(ud); else o = (rp == ""); print (o ? 0 : 1) }'
+redis_major() { t 5 redis-server --version 2>/dev/null | sed -nE 's/.* v=([0-9]+)\..*/\1/p' | head -n1; }
+
 section_databases() {
   h2 "$(m s_databases)"
   local found=0 f v k
@@ -78,18 +85,24 @@ section_databases() {
     found=1; out ""; out "**Redis** \`$show\`"; out ""
     if cf redis.txt && grep -q "^$show|" "$C/redis.txt"; then
       IFS='|' read -r _ bind prot pw < <(grep -m1 "^$show|" "$C/redis.txt")
-    elif [[ -r "$f" ]]; then
+    elif [[ -r "$f" ]] && pw="$(awk -v root="$SYSROOT" "$REDIS_AUTH" "$f")" && [[ "$pw" != "?" ]]; then   # a digit, never a password
       bind="$(grep -E '^[[:space:]]*bind[[:space:]]' "$f" | tail -n1 | sed -E 's/^[[:space:]]*bind[[:space:]]+//')"
       prot="$(conf_val "$f" protected-mode)"
-      # only checks WHETHER a password is set — its value is never output
-      pw=0; grep -qE '^[[:space:]]*(requirepass[[:space:]]+[^[:space:]]|user[[:space:]]+[^[:space:]]+[[:space:]].*[>#])' "$f" && pw=1
     else skipped sk_cfg_sudo Redis; continue; fi
+    prot="${prot,,}"
     header "$(m h_setting)" "$(m h_value)"
-    row "bind" "${bind:-$(m redis_default_bind)}"; row "protected-mode" "${prot:-yes}"; row "$(m r_password_set)" "$(yn "$pw")"
+    case "$pw" in 0|1) v="$(yn "$pw")" ;; *) v="?" ;; esac
+    row "bind" "${bind:-$(m redis_default_bind)}"; row "protected-mode" "${prot:-yes}"; row "$(m r_password_req)" "$v"
+    [[ "$pw" == 0 ]] || continue   # a password is needed, or the default user is off (or it is not known)
     if [[ -z "$bind" || "$bind" == *0.0.0.0* || "$bind" == *"*"* || "$bind" =~ (^|[[:space:]])::([[:space:]]|$) ]]; then
-      (( pw )) || finding CRIT f_redis_open
+      # protected-mode lets only local clients in while the default user has no password: from Redis 7 always,
+      # before only without bind. With bind and an older (or unknown) version it does not help.
+      v="$(redis_major)"
+      if [[ "$prot" == no ]] || { [[ -n "$bind" ]] && ! { [[ "$v" =~ ^[0-9]+$ ]] && (( v >= 7 )); }; }; then
+        finding CRIT f_redis_open
+      else finding WARN f_redis_prot_only; fi
     fi
-    [[ "$prot" == no ]] && (( ! pw )) && finding WARN f_redis_prot
+    [[ "$prot" == no ]] && finding WARN f_redis_prot
   done
 
   local bindip auth

@@ -130,19 +130,22 @@ mkdir -p "$OUT/certs"; i=0
   i=$((i + 1)); timeout -k 3 10 openssl x509 -in "$f" -out "$OUT/certs/$i.pem" < /dev/null 2>/dev/null && echo "$i|$f"
 done > "$OUT/certs/index.txt"
 
-# --- databases: pg_hba = number of "trust" rules for network connections; Redis = bind / protected-mode / password set? ---
+# --- databases: pg_hba = number of "trust" rules for network connections; Redis = bind / protected-mode / password? ---
 # pg_hba: a line ending in \ goes on in the next one; "#" outside double quotes starts a comment, also right after
 # a value; the method is the last field without "=" (options follow it). The same program is in lib/11-databases.sh.
 HBA_TRUST='{ sub(/\r$/, "") } /\\$/ { r = r substr($0, 1, length($0) - 1); next } { $0 = r $0; r = ""; q = 0; L = length($0); for (i = 1; i <= L; i++) { c = substr($0, i, 1); if (c == "\"") q = !q; else if (c == "#" && !q) { $0 = substr($0, 1, i - 1); break } } m = ""; for (i = NF; i > 4; i--) if ($i !~ /=/) { m = $i; break } if ($1 ~ /^host/ && m == "trust") n++ } END { print n + 0 }'
 for f in /etc/postgresql/*/*/pg_hba.conf; do
   [[ -f "$f" ]] && echo "$f|$(awk "$HBA_TRUST" "$f" 2>/dev/null)"
 done > "$OUT/pg_hba.txt"
+# Redis: 0 = its default user works without a password, 1 = it does not, ? = unknown. The last "user default" line
+# decides (each one starts from reset: off, no password), else requirepass ("" = none); with aclfile only that file
+# counts (no default line there: Redis makes it "on nopass"). Only the digit leaves root. Same program in lib/11-databases.sh.
+REDIS_AUTH='function opn(s,   n, a, i, t, on, np) { n = split(s, a, " "); for (i = 3; i <= n; i++) { t = tolower(a[i]); gsub(/^["\047]|["\047]$/, "", t); if (t == "on") on = 1; else if (t == "off") on = 0; else if (t == "reset") { on = 0; np = 0 } else if (t == "nopass") np = 1; else if (t == "resetpass" || t ~ /^[>#]/) np = 0 } return on && np } { sub(/\r$/, ""); k = tolower($1) } k == "requirepass" { rp = ($2 == "\"\"" || $2 == "\047\047") ? "" : $2 } k == "user" && $2 == "default" { ud = $0 } k == "aclfile" { af = $2; gsub(/["\047]/, "", af) } END { if (af != "") { o = 1; while ((r = (getline l < (root af))) > 0) { split(l, w, " "); if (tolower(w[1]) == "user" && w[2] == "default") o = opn(l) } if (r < 0) { print "?"; exit } } else if (ud != "") o = opn(ud); else o = (rp == ""); print (o ? 0 : 1) }'
 for f in /etc/redis/redis.conf /etc/redis.conf; do
   [[ -f "$f" ]] || continue
   b="$(grep -sE '^[[:space:]]*bind[[:space:]]' "$f" | tail -n1 | sed -E 's/^[[:space:]]*bind[[:space:]]+//')"
   p="$(sed -nE 's/^[[:space:]]*protected-mode[[:space:]]+([a-z]+).*/\1/p' "$f" | tail -n1)"
-  pw=0; grep -qE '^[[:space:]]*(requirepass[[:space:]]+[^[:space:]]|user[[:space:]]+[^[:space:]]+[[:space:]].*[>#])' "$f" && pw=1
-  echo "$f|$b|$p|$pw"
+  echo "$f|$b|$p|$(timeout 30 awk "$REDIS_AUTH" "$f" < /dev/null 2>/dev/null)"
 done > "$OUT/redis.txt"
 
 # --- private keys in root-only places: path, owner, mode (contents never read) ---

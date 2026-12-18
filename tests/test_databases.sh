@@ -7,6 +7,7 @@ load_engine
 
 MYSQLD=yes
 has() { case "$1" in mysqld) [[ "$MYSQLD" == yes ]] ;; mariadbd) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
+REDIS_V=""; redis_major() { printf '%s' "$REDIS_V"; }   # the Redis version is fake too: unknown unless a test sets it
 
 run() { reset_state; SECTION="11. Databases"; section_databases 2>/dev/null; close_section
         body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"; }
@@ -73,7 +74,7 @@ security:
   authorization: enabled"
 run
 assert_eq "no findings at all"                   "$findings" ""
-assert_contains "Redis: password set = yes"      "$body" "| password set | yes |"
+assert_contains "Redis: password required = yes" "$body" "| password required | yes |"
 assert_not_contains "Redis password not shown"   "$body" "FakeRedisPass1"
 rm -rf "$SYSROOT"
 
@@ -135,5 +136,86 @@ assert_eq "line continued with a backslash → 1"  "$(hba 'host all all 0.0.0.0/
 assert_eq "Windows line ends → 1"                "$(hba 'host all all 0.0.0.0/0 trust\r\n')" 1
 assert_eq "local, commented out, md5 → 0"        "$(hba 'local all all trust\n# host all all 0.0.0.0/0 trust\nhost all all 0.0.0.0/0 md5\n')" 0
 assert_eq "three rules → 3"                      "$(hba 'host all all 0.0.0.0/0 trust\nhost all all ::/0 trust\nhostnossl all all 10.0.0.0/8 trust\n')" 3
+
+echo "-- Redis: the default user decides; protected-mode keeps other hosts out (Redis 7+ always, older only without bind)"
+redis_run() { SYSROOT="$(mktemp -d)"; C=""; MYSQLD=no; put /etc/redis/redis.conf "$1"
+              [[ -z "${2:-}" ]] || put /etc/redis/users.acl "$2"; run; rm -rf "$SYSROOT"; }
+OPEN=$'CRIT\tRedis listens on all interfaces without a password'
+REDIS_V=7
+redis_run 'bind 0.0.0.0
+protected-mode no
+requirepass ""'
+assert_contains "requirepass \"\" is no password → CRIT" "$findings" "$OPEN"
+redis_run 'bind 0.0.0.0
+protected-mode no
+user default on nopass ~* &* +@all
+user app on >FakeAclPass1 ~app:* +@all'
+assert_contains "default user without a password: another user's password does not help → CRIT" "$findings" "$OPEN"
+assert_not_contains "... the password is never shown" "$body$findings" "FakeAclPass1"
+redis_run 'bind 0.0.0.0
+protected-mode no
+user default off
+user app on >FakeAclPass2 ~* +@all'
+assert_eq "default user off: nothing to report"  "$findings" ""
+assert_contains "... a password is required"     "$body" "| password required | yes |"
+redis_run 'bind 0.0.0.0
+protected-mode no
+aclfile /etc/redis/users.acl' 'user default on #e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ~* +@all'
+assert_eq "aclfile: its default user has a password → nothing" "$findings" ""
+redis_run 'bind 0.0.0.0
+protected-mode no
+requirepass FakeRedisPass2
+aclfile /etc/redis/users.acl' 'user app on >FakeAclPass3 ~* +@all'
+assert_contains "aclfile without a default user: open, requirepass is ignored → CRIT" "$findings" "$OPEN"
+redis_run 'bind 0.0.0.0
+protected-mode no
+aclfile /etc/redis/missing.acl'
+assert_contains "aclfile not readable: skipped, needs sudo" "$(cat "$SKIPPED")" "Redis configuration (needs sudo)"
+assert_not_contains "... and not reported as open" "$findings" "Redis"
+redis_run 'bind 0.0.0.0'
+assert_contains "Redis 7, protected-mode on: WARN"  "$findings" $'WARN\tRedis listens on all interfaces without a password — only protected-mode keeps other hosts out'
+assert_not_contains "... not CRIT"               "$findings" "CRIT"
+REDIS_V=6
+redis_run 'bind 0.0.0.0'
+assert_contains "Redis 6 with bind: protected-mode does not work → CRIT" "$findings" "$OPEN"
+redis_run 'port 6379'
+assert_contains "Redis 6 without bind: protected-mode works → WARN" "$findings" "only protected-mode keeps other hosts out"
+REDIS_V=""
+redis_run 'bind 0.0.0.0'
+assert_contains "version unknown, with bind: CRIT, to be safe" "$findings" "$OPEN"
+SYSROOT="$(mktemp -d)"; C="$(new_collected)"
+put /etc/redis/redis.conf "bind 127.0.0.1"
+echo '/etc/redis/redis.conf|0.0.0.0|no|?' > "$C/redis.txt"
+run
+assert_contains "root data, state unknown: shown as ?" "$body" "| password required | ? |"
+assert_not_contains "... and nothing reported"   "$findings" "Redis"
+rm -rf "$SYSROOT" "$C"; C=""
+
+echo "-- collect-root.sh: Redis default user — 0 = usable without a password, 1 = not, ? = unknown"
+RA="$(sed -nE "s/^REDIS_AUTH='(.*)'$/\1/p" "$ROOT/offline/collect-root.sh")"
+assert_eq "the same program in both files"       "$RA" "$(sed -nE "s/^REDIS_AUTH='(.*)'$/\1/p" "$ROOT/offline/lib/11-databases.sh")"
+assert_contains "the collector uses it"          "$(cat "$ROOT/offline/collect-root.sh")" 'awk "$REDIS_AUTH" "$f"'
+K="$(mktemp -d)"
+ra() { printf '%b' "$1" > "$K/redis.conf"; awk -v root="$K" "$RA" "$K/redis.conf"; }
+assert_eq "nothing set → 0"                      "$(ra 'bind 127.0.0.1\n')" 0
+assert_eq "requirepass → 1"                      "$(ra 'requirepass FakeRedisPass9\n')" 1
+assert_eq "requirepass \"\" → 0"                 "$(ra 'requirepass ""\n')" 0
+assert_eq "the last requirepass counts → 0"      "$(ra 'requirepass FakeRedisPass9\nrequirepass ""\n')" 0
+assert_eq "# requirepass (a comment) → 0"        "$(ra '# requirepass FakeRedisPass9\n')" 0
+assert_eq "default nopass, another user with a password → 0" "$(ra 'user default on nopass ~* +@all\nuser app on >FakeAclPass9 ~* +@all\n')" 0
+assert_eq "default with a password → 1"          "$(ra 'user default on ">Fake Pass 9" ~* +@all\n')" 1
+assert_eq "default off → 1"                      "$(ra 'user default off nopass\n')" 1
+assert_eq "default without nopass (starts from reset) → 1" "$(ra 'user default on ~* +@all\n')" 1
+assert_eq "\"user default\" wins over requirepass → 0" "$(ra 'requirepass FakeRedisPass9\nuser default on nopass ~* +@all\n')" 0
+assert_eq "nopass, then resetpass → 1"           "$(ra 'user default on nopass resetpass ~* +@all\n')" 1
+assert_eq "capitals: USER, ON, NOPASS → 0"       "$(ra 'USER default ON NOPASS ~* +@all\n')" 0
+assert_eq "rules in quotes: \"nopass\" → 0"        "$(ra 'user default "on" "nopass" ~* +@all\n')" 0
+assert_eq "Windows line ends → 0"                "$(ra 'requirepass ""\r\n')" 0
+printf 'user default on >FakeAclPass8 ~* +@all\n' > "$K/users.acl"
+assert_eq "aclfile: its default user counts → 1" "$(ra 'requirepass ""\naclfile /users.acl\n')" 1
+printf 'user app on >FakeAclPass8 ~* +@all\n' > "$K/users.acl"
+assert_eq "aclfile without default: on nopass, requirepass ignored → 0" "$(ra 'requirepass FakeRedisPass9\naclfile "/users.acl"\n')" 0
+assert_eq "aclfile not readable → ?"             "$(ra 'aclfile /missing.acl\n')" "?"
+rm -rf "$K"
 
 finish
