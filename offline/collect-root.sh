@@ -119,7 +119,56 @@ if has fail2ban-client; then
 fi
 
 # --- nginx: whitelisted directives only (the full dump may contain tokens) ---
-has nginx && timeout 30 nginx -T 2>/dev/null | grep -E '^# configuration file |^[[:space:]]*(server_name|listen|root|ssl_protocols|server_tokens|ssl_certificate|add_header|client_max_body_size|return)[[:space:]]' > "$OUT/nginx.txt"
+# The dump is read the way nginx reads it: a word ends at a space, ";" or "{" (not "{" right after "$"), quotes group,
+# "\" escapes, "#" at the start of a word starts a comment; a directive ends at ";", also on a later line, and a line
+# can hold several. Out: the "# configuration file" headers and each whitelisted directive on a line of its own.
+NGX_DIRS='
+BEGIN { n = split("server_name listen root ssl_protocols server_tokens ssl_certificate add_header client_max_body_size return", k, " ")
+        for (i = 1; i <= n; i++) keep[k[i]] = 1 }
+function unesc(s,   o, i, c) {   # \" \047 \\ lose the "\", \t \r \n become a space, any other "\" stays
+  if (!index(s, "\\")) return s
+  for (i = 1; i <= length(s); i++) {
+    c = substr(s, i, 1)
+    if (c == "\\") { c = substr(s, ++i, 1); if (c == "t" || c == "r" || c == "n") c = " "; else if (c != "\"" && c != "\047" && c != "\\") c = "\\" c }
+    o = o c
+  }
+  return o
+}
+function push() { arg[++nw] = unesc(wd); inw = 0 }
+function stmt(   o, i) {
+  if (nw && keep[arg[1]]) { o = arg[1]; for (i = 2; i <= nw; i++) o = o " " arg[i]; gsub(/[[:cntrl:]]/, " ", o); print o ";" }
+  nw = 0
+}
+!nw && !inw && /^# configuration file \/.*:$/ { print; next }
+{
+  s = $0 "\n"; L = length(s)
+  for (i = 1; i <= L; i++) {
+    c = substr(s, i, 1)
+    if (esc) { esc = 0; wd = wd c; continue }
+    if (nsp) { nsp = 0; if (c == ";") { stmt(); continue } if (c == "{") { nw = 0; continue } }
+    if (!inw) {
+      if (c == " " || c == "\t" || c == "\r" || c == "\n") continue
+      if (c == ";") { stmt(); continue }
+      if (c == "{" || c == "}") { nw = 0; continue }
+      if (c == "#") break
+      inw = 1; q = 0; wd = c; esc = (c == "\\"); var = (c == "$")
+      if (c == "\"") q = 1; else if (c == "\047") q = 2
+      if (q) wd = ""
+      continue
+    }
+    if (c == "{" && var) { wd = wd c; continue }
+    var = 0
+    if (c == "\\") { esc = 1; wd = wd c; continue }
+    if (c == "$") { var = 1; wd = wd c; continue }
+    if (q) { if ((q == 1 && c == "\"") || (q == 2 && c == "\047")) { push(); nsp = 1 } else wd = wd c; continue }
+    if (c == " " || c == "\t" || c == "\r" || c == "\n" || c == ";" || c == "{") {
+      push(); if (c == ";") stmt(); else if (c == "{") nw = 0
+      continue
+    }
+    wd = wd c
+  }
+}'
+has nginx && timeout 30 nginx -T 2>/dev/null | awk "$NGX_DIRS" > "$OUT/nginx.txt"
 
 # --- certificates: only the certificate itself is copied (openssl x509 drops any key in the file) ---
 mkdir -p "$OUT/certs"; i=0

@@ -52,18 +52,16 @@ web_nginx() {   # nginx: selected directives from nginx -T — never the full du
     /^# configuration file / { f = $4; sub(/:$/, "", f); next }
     /^[[:space:]]*(server_name|listen|root|ssl_protocols|server_tokens|ssl_certificate|add_header|client_max_body_size|return)[[:space:]]/ {
       if (f != last) { print "# " f; last = f }
-      sub(/^[[:space:]]+/, "  "); print
+      sub(/^[[:space:]]*/, "  "); print
     }' "$TMPD/nginx.txt" | block
-  local cfg="$TMPD/nginx-cfg.txt" r
-  # In nginx a "#" at the start of a word starts a comment, also after a directive:
-  # "ssl_protocols TLSv1.2 TLSv1.3; # Dropping SSLv3" does not allow SSLv3. Quoted values are not parsed.
-  sed -E 's/(^|[[:space:];{}])#.*$/\1/' "$TMPD/nginx.txt" > "$cfg"
+  # One directive per line, as nginx reads it (collect-root.sh, NGX_DIRS): without comments, quotes or other directives.
+  local cfg="$TMPD/nginx.txt" r
   grep -qE '^[[:space:]]*server_tokens[[:space:]]+off' "$cfg" || finding INFO f_nginx_tokens
   grep -E '^[[:space:]]*ssl_protocols' "$cfg" | grep -qE 'SSLv|TLSv1([^.]|$)|TLSv1\.1' && finding WARN f_old_tls nginx
   if grep -qE '^[[:space:]]*listen[[:space:]].*(443|ssl)' "$cfg"; then
-    grep -qiE 'add_header[[:space:]]+Strict-Transport-Security' "$cfg" || finding WARN f_no_hsts nginx
-    grep -qiE 'add_header[[:space:]]+(X-Frame-Options|Content-Security-Policy[[:space:]].*frame-ancestors)' "$cfg" || finding WARN f_no_xfo nginx
-    grep -qiE 'add_header[[:space:]]+X-Content-Type-Options' "$cfg" || finding WARN f_no_xcto nginx
+    grep -qiE '^[[:space:]]*add_header[[:space:]]+Strict-Transport-Security' "$cfg" || finding WARN f_no_hsts nginx
+    grep -qiE '^[[:space:]]*add_header[[:space:]]+(X-Frame-Options|Content-Security-Policy[[:space:]].*frame-ancestors)' "$cfg" || finding WARN f_no_xfo nginx
+    grep -qiE '^[[:space:]]*add_header[[:space:]]+X-Content-Type-Options' "$cfg" || finding WARN f_no_xcto nginx
     out "_$(m note_headers)_"
   fi
   while read -r r; do [[ -d "$r" ]] && WEBROOTS+=("$r"); done \

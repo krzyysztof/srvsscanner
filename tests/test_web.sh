@@ -13,67 +13,80 @@ nginx() { echo "nginx version: nginx/1.24.0" >&2; }
 
 run() { reset_state; SECTION="10. Web & TLS"; web_nginx; close_section
         body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"; }
+# collect-root.sh's program for the "nginx -T" dump: only the whitelisted directives leave root
+NGX_DIRS=""; eval "$(sed -n "/^NGX_DIRS='/,/'\$/p" "$ROOT/offline/collect-root.sh")"
+ngx_dirs() { printf '%s\n' "$1" | awk "$NGX_DIRS"; }
+ngx() { C="$(new_collected)"; ngx_dirs "$1" > "$C/nginx.txt"; run; rm -rf "$C"; }   # fake dump → collector → module
 
 echo "-- nginx: old TLS, no security headers, version shown"
-C="$(new_collected)"
-cat > "$C/nginx.txt" <<'EOF'
-# configuration file /etc/nginx/sites-enabled/app:
+ngx '# configuration file /etc/nginx/sites-enabled/app:
     listen 443 ssl;
     server_name app.example.com;
-    ssl_protocols TLSv1 TLSv1.2;
-EOF
-run
+    ssl_protocols TLSv1 TLSv1.2;'
 assert_contains "TLSv1 → WARN"                  "$findings" $'WARN\tnginx allows SSLv3/TLSv1/TLSv1.1 — keep TLSv1.2+'
 assert_contains "no HSTS → WARN"                "$findings" $'WARN\tnginx: no HSTS header'
 assert_contains "no X-Frame-Options → WARN"     "$findings" $'WARN\tnginx: no X-Frame-Options / CSP frame-ancestors'
 assert_contains "no X-Content-Type-Options → WARN" "$findings" $'WARN\tnginx: no X-Content-Type-Options'
 assert_contains "server_tokens on → INFO"       "$findings" $'INFO\tnginx reveals its version (server_tokens off;)'
 assert_contains "directives listed per file"    "$body" $'# /etc/nginx/sites-enabled/app\n  listen 443 ssl;'
-rm -rf "$C"
 
 echo "-- nginx: TLSv1.2/1.3 only, all headers, server_tokens off — no warnings"
-C="$(new_collected)"
-cat > "$C/nginx.txt" <<'EOF'
-# configuration file /etc/nginx/sites-enabled/app:
+ngx '# configuration file /etc/nginx/sites-enabled/app:
     listen 443 ssl;
     server_name app.example.com;
     server_tokens off;
     ssl_protocols TLSv1.2 TLSv1.3;
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header X-Frame-Options DENY always;
-    add_header X-Content-Type-Options nosniff always;
-EOF
-run
+    add_header X-Content-Type-Options nosniff always;'
 assert_not_contains "TLSv1.2 is not old TLS"    "$findings" "allows SSLv3/TLSv1/TLSv1.1"
 assert_not_contains "HSTS present"              "$findings" "no HSTS"
 assert_not_contains "X-Frame-Options present"   "$findings" "no X-Frame-Options"
 assert_not_contains "X-Content-Type-Options present" "$findings" "no X-Content-Type-Options"
 assert_not_contains "server_tokens off"         "$findings" "reveals its version"
-rm -rf "$C"
 
 echo "-- nginx: a comment after a directive is not configuration (nginx.conf of Ubuntu 24.04)"
-C="$(new_collected)"
-cat > "$C/nginx.txt" <<'EOF'
-# configuration file /etc/nginx/nginx.conf:
-	ssl_protocols TLSv1.2 TLSv1.3; # Dropping SSLv3 (POODLE), TLS 1.0, 1.1
-# configuration file /etc/nginx/sites-enabled/app:
-    listen 80;# 443 ssl later
-EOF
-run
+ngx $'# configuration file /etc/nginx/nginx.conf:\n\tssl_protocols TLSv1.2 TLSv1.3; # Dropping SSLv3 (POODLE), TLS 1.0, 1.1
+# configuration file /etc/nginx/sites-enabled/app:\n    listen 80;# 443 ssl later'
 assert_not_contains "SSLv3 only in a comment: no old TLS" "$findings" "allows SSLv3/TLSv1/TLSv1.1"
 assert_not_contains "443 only in a comment: no TLS header checks" "$findings" "no HSTS"
-assert_contains "directive listed with its comment" "$body" "ssl_protocols TLSv1.2 TLSv1.3; # Dropping SSLv3 (POODLE), TLS 1.0, 1.1"
-rm -rf "$C"
+assert_contains "the directive is listed"       "$body" "  ssl_protocols TLSv1.2 TLSv1.3;"
+assert_not_contains "... its comment is not: comments never leave root" "$body" "Dropping"
 
 echo "-- nginx: old protocols before a comment are still found (nginx.conf of Ubuntu 22.04)"
-C="$(new_collected)"
-cat > "$C/nginx.txt" <<'EOF'
-# configuration file /etc/nginx/nginx.conf:
-	ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3; # Dropping SSLv3, ref: POODLE
-EOF
-run
+ngx $'# configuration file /etc/nginx/nginx.conf:\n\tssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3; # Dropping SSLv3, ref: POODLE'
 assert_contains "TLSv1/TLSv1.1 before a comment → WARN" "$findings" $'WARN\tnginx allows SSLv3/TLSv1/TLSv1.1 — keep TLSv1.2+'
-rm -rf "$C"
+
+echo "-- nginx: read as nginx reads it — a block on one line, a directive on several lines, several on one line"
+: > "$DOMAINS"
+ngx $'# configuration file /etc/nginx/sites-enabled/old:\nserver { listen 443 ssl; server_name old.example.com\n    www.old.example.com; ssl_protocols TLSv1 TLSv1.2; root /var/www/old; }'
+assert_contains "a server block on one line: old TLS found" "$findings" $'WARN\tnginx allows SSLv3/TLSv1/TLSv1.1 — keep TLSv1.2+'
+assert_contains "... and listed"                 "$body" $'# /etc/nginx/sites-enabled/old\n  listen 443 ssl;'
+assert_contains "both names of a server_name on two lines go to the masked domains" "$(cat "$DOMAINS")" \
+  $'old.example.com\nwww.old.example.com'
+ngx $'# configuration file /etc/nginx/sites-enabled/app:\nserver {\n  listen 443 ssl; server_tokens off; ssl_protocols TLSv1.2 TLSv1.3;
+  add_header Strict-Transport-Security "max-age=31536000" always; add_header X-Frame-Options DENY always; add_header X-Content-Type-Options nosniff always;\n}'
+assert_eq "several directives on one line: all of them count → nothing to report" "$findings" ""
+ngx $'# configuration file /etc/nginx/nginx.conf:\nssl_protocols\n    TLSv1.2\n    TLSv1.1;'
+assert_contains "ssl_protocols on three lines → WARN" "$findings" $'WARN\tnginx allows SSLv3/TLSv1/TLSv1.1 — keep TLSv1.2+'
+
+echo "-- collect-root.sh: from the nginx -T dump only the whitelisted directives leave root, as nginx reads them"
+assert_contains "the collector uses NGX_DIRS"    "$(cat "$ROOT/offline/collect-root.sh")" 'nginx -T 2>/dev/null | awk "$NGX_DIRS"'
+assert_eq "other directives and comments on the same line stay in root" \
+  "$(ngx_dirs $'# configuration file /etc/nginx/sites-enabled/api:\n    listen 443 ssl; proxy_set_header X-Api-Key FakeKey0123456789; # admin password FakeAdmin99\n    set $token FakeToken123; server_tokens off;')" \
+  $'# configuration file /etc/nginx/sites-enabled/api:\nlisten 443 ssl;\nserver_tokens off;'
+assert_eq "commented-out directives are not directives" \
+  "$(ngx_dirs $'#server_tokens off;\n  # listen 80;\nlisten 8080; #ssl_protocols SSLv3;')" 'listen 8080;'
+assert_eq "\"#\" inside a word or quotes is no comment, \";\" and \"{\" inside quotes end nothing" \
+  "$(ngx_dirs $'add_header Content-Security-Policy "frame-ancestors \'self\'; default-src {x} #y" always;\nreturn 200 ok#1;')" \
+  $'add_header Content-Security-Policy frame-ancestors \'self\'; default-src {x} #y always;\nreturn 200 ok#1;'
+assert_eq "\${var}: its braces open no block" \
+  "$(ngx_dirs $'location / { return 301 https://${host}$request_uri; }\nserver_tokens off;')" \
+  $'return 301 https://${host}$request_uri;\nserver_tokens off;'
+assert_eq "escapes and a value over two lines, as nginx reads them" \
+  "$(ngx_dirs $'add_header X-Note "a \\"b\\" c\\td\ne";')" 'add_header X-Note a "b" c d e;'
+assert_eq "exact names only: ssl_certificate_key is not ssl_certificate" \
+  "$(ngx_dirs $'ssl_certificate /etc/ssl/a.pem;\nssl_certificate_key /etc/ssl/a.key;')" 'ssl_certificate /etc/ssl/a.pem;'
 
 # Apache: now pretend Apache is installed and nginx is not.
 has() {
