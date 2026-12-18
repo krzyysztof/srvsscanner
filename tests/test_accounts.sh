@@ -36,8 +36,8 @@ assert_contains "toor with UID 0 → CRIT"          "$findings" $'CRIT\tAccount 
 assert_not_contains "root itself is not flagged"  "$findings" "Account root has UID 0"
 assert_contains "docker group members → INFO"     "$findings" $'INFO\tdocker group (= root): deploy, ci'
 assert_contains "NOPASSWD rule → WARN"            "$findings" $'WARN\tsudo without password: deploy ALL=(ALL) NOPASSWD: ALL'
-assert_contains "no password → CRIT"              "$findings" $'CRIT\tAccount guest has no password — sudo passwd -l guest'
-assert_contains "name with Markdown: escaped"     "$findings" 'Account \<!--x has no password'
+assert_contains "no password → CRIT"              "$findings" $'CRIT\tAccount guest has an empty password (not locked): su guest may work without one — sudo passwd -l guest'
+assert_contains "name with Markdown: escaped"     "$findings" 'Account \<!--x has an empty password'
 assert_not_contains "... never raw"               "$findings" 'Account <!--x'
 assert_contains "shell accounts sorted by UID"    "$body" $'| deploy | 1000 | /bin/bash | /home/deploy |\n| ci | 1001 | /bin/sh | /home/ci |'
 assert_not_contains "nologin accounts left out"   "$body" "www-data"

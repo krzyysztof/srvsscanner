@@ -51,6 +51,30 @@ assert_not_contains "X-Content-Type-Options present" "$findings" "no X-Content-T
 assert_not_contains "server_tokens off"         "$findings" "reveals its version"
 rm -rf "$C"
 
+echo "-- nginx: a comment after a directive is not configuration (nginx.conf of Ubuntu 24.04)"
+C="$(new_collected)"
+cat > "$C/nginx.txt" <<'EOF'
+# configuration file /etc/nginx/nginx.conf:
+	ssl_protocols TLSv1.2 TLSv1.3; # Dropping SSLv3 (POODLE), TLS 1.0, 1.1
+# configuration file /etc/nginx/sites-enabled/app:
+    listen 80;# 443 ssl later
+EOF
+run
+assert_not_contains "SSLv3 only in a comment: no old TLS" "$findings" "allows SSLv3/TLSv1/TLSv1.1"
+assert_not_contains "443 only in a comment: no TLS header checks" "$findings" "no HSTS"
+assert_contains "directive listed with its comment" "$body" "ssl_protocols TLSv1.2 TLSv1.3; # Dropping SSLv3 (POODLE), TLS 1.0, 1.1"
+rm -rf "$C"
+
+echo "-- nginx: old protocols before a comment are still found (nginx.conf of Ubuntu 22.04)"
+C="$(new_collected)"
+cat > "$C/nginx.txt" <<'EOF'
+# configuration file /etc/nginx/nginx.conf:
+	ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3; # Dropping SSLv3, ref: POODLE
+EOF
+run
+assert_contains "TLSv1/TLSv1.1 before a comment → WARN" "$findings" $'WARN\tnginx allows SSLv3/TLSv1/TLSv1.1 — keep TLSv1.2+'
+rm -rf "$C"
+
 # Apache: now pretend Apache is installed and nginx is not.
 has() {
   case "$1" in apache2) return 0 ;; nginx|httpd) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac

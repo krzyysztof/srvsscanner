@@ -198,7 +198,7 @@ M[nr_sudoers]='NOPASSWD i konta bez hasła'
 M[f_uid0]='Konto %s ma UID 0'
 M[f_docker_group]='Grupa docker (= root): %s'
 M[f_nopasswd]='sudo bez hasła: %s'
-M[f_no_password]='Konto %s bez hasła — sudo passwd -l %s'
+M[f_no_password]='Konto %s ma puste hasło (nie zablokowane): su %s może wpuścić bez hasła — sudo passwd -l %s'
 
 # --- 8. fail2ban ---
 M[s_fail2ban]='8. fail2ban'

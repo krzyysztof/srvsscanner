@@ -199,7 +199,7 @@ M[nr_sudoers]='NOPASSWD and passwordless accounts'
 M[f_uid0]='Account %s has UID 0'
 M[f_docker_group]='docker group (= root): %s'
 M[f_nopasswd]='sudo without password: %s'
-M[f_no_password]='Account %s has no password — sudo passwd -l %s'
+M[f_no_password]='Account %s has an empty password (not locked): su %s may work without one — sudo passwd -l %s'
 
 # --- 8. fail2ban ---
 M[s_fail2ban]='8. fail2ban'

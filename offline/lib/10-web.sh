@@ -55,7 +55,9 @@ web_nginx() {   # nginx: selected directives from nginx -T — never the full du
       sub(/^[[:space:]]+/, "  "); print
     }' "$TMPD/nginx.txt" | block
   local cfg="$TMPD/nginx-cfg.txt" r
-  grep -vE '^[[:space:]]*#' "$TMPD/nginx.txt" > "$cfg"
+  # In nginx a "#" at the start of a word starts a comment, also after a directive:
+  # "ssl_protocols TLSv1.2 TLSv1.3; # Dropping SSLv3" does not allow SSLv3. Quoted values are not parsed.
+  sed -E 's/(^|[[:space:];{}])#.*$/\1/' "$TMPD/nginx.txt" > "$cfg"
   grep -qE '^[[:space:]]*server_tokens[[:space:]]+off' "$cfg" || finding INFO f_nginx_tokens
   grep -E '^[[:space:]]*ssl_protocols' "$cfg" | grep -qE 'SSLv|TLSv1([^.]|$)|TLSv1\.1' && finding WARN f_old_tls nginx
   if grep -qE '^[[:space:]]*listen[[:space:]].*(443|ssl)' "$cfg"; then
