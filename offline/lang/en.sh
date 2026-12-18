@@ -9,7 +9,8 @@ Usage (run as a normal user — only collect-root.sh is started with sudo, the p
   ./srvsscanner.sh                        full report
   ./srvsscanner.sh --no-root              without root data (some sections skipped)
   ./srvsscanner.sh -d /home/app           extra project directories (default: /var/www /srv /opt)
-  ./srvsscanner.sh -o report.md           custom report path
+  ./srvsscanner.sh -o report.md           custom report path (.html = HTML report)
+  ./srvsscanner.sh --format html          format: md, html or both (without it, asks in a terminal)
   ./srvsscanner.sh --no-containers        skip docker exec
   ./srvsscanner.sh --lang pl              report language (available: files in lang/)
   ./srvsscanner.sh --from DIRECTORY       use data from a manual "sudo ./collect-root.sh"
@@ -18,6 +19,7 @@ Report: ~/srvsscanner-reports/ (mode 600). Read-only, no network.
 '
 M[err_missing]='Missing value after %s\n'
 M[err_option]='Unknown option: %s (see %s --help)\n'
+M[err_format]='Unknown format: %s (md, html, both)\n'
 M[err_from]='Not a collect-root.sh directory: %s\n'
 M[err_write]='Could not save the report: %s\n'
 M[sudo_prompt]='Root data: sudo will run collect-root.sh (read-only, see the file).\n'
@@ -42,6 +44,9 @@ M[done_fmt]='Done (%s s)'
 M[report_path]='Report: %s'
 M[partial_hint]='Partial report (no root data) — run ./srvsscanner.sh without --no-root and enter the sudo password.\n'
 M[delete_hint]='Delete the report from the server after downloading it.\n'
+M[format_question]='Report format:\n  1) Markdown (.md) — for an editor, git, comparing reports\n  2) HTML (.html)   — for a browser\n  3) both\n'
+M[format_prompt]='Choose [1-3, Enter = 1]: '
+M[r_scanner]='Scanner'
 M[lvl_CRIT]='CRITICAL'
 M[lvl_WARN]='WARNING'
 M[lvl_INFO]='INFO'
@@ -56,6 +61,24 @@ M[no_access]='no access'
 M[days_ago]='%s days ago'
 M[in_days]='%s (in %s days)'
 M[see_appx]='%s (see appendix)'
+
+# --- HTML report ---
+M[html_kicker]='srvsscanner · server security and inventory report'
+M[html_skip]='Skip to the summary'
+M[html_toc]='Contents'
+M[html_totop]='↑ Contents'
+M[html_tofix]='To fix (%s)'
+M[html_tofix_sr]=' — to fix: %s'
+M[html_infos]='Information (%s)'
+M[html_oks]='Passed (%s)'
+M[html_skips]='Skipped (%s)'
+M[html_show]='Show the list (%s)'
+M[html_line1]='line'; M[html_line2]='lines'; M[html_line5]='lines'   # forms for 1 / 2–4 (not 12–14) / the rest
+M[html_v_crit_h]='Needs urgent attention'; M[html_v_crit]='there are critical problems (%s).'
+M[html_v_warn_h]='Needs fixing'; M[html_v_warn]='there are warnings (%s).'
+M[html_v_ok_h]='No serious problems'; M[html_v_ok]='no critical problems or warnings found.'
+M[html_v_partial]='Partial report: some checks need sudo.'
+M[html_footer]='a file with no scripts and no external resources.'
 
 # --- table headers ---
 M[h_item]='Item'; M[h_value]='Value'; M[h_setting]='Setting'; M[h_state]='State'; M[h_file]='File'

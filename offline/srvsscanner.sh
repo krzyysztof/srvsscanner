@@ -39,6 +39,7 @@ VERSION="0.1.0"
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 SEARCH_DIRS="/var/www /srv /opt"
 OUTPUT=""
+FORMAT=""            # md | html | both; empty: chosen by choose_format
 NO_CONTAINERS=0
 LANG_CODE=""
 IMAGE_MAX_DAYS=90     # older image in use → WARN
@@ -82,6 +83,9 @@ parse_args() {
   while (($#)); do
     case "$1" in
       -o|--output|--wyjscie) [[ -n "${2:-}" ]] || { m err_missing "$1" >&2; exit 2; }; OUTPUT="$2"; shift 2 ;;
+      -f|--format) [[ -n "${2:-}" ]] || { m err_missing "$1" >&2; exit 2; }
+        set_format "$2" || { m err_format "$2" >&2; exit 2; }; shift 2 ;;
+      --format=*) set_format "${1#--format=}" || { m err_format "${1#--format=}" >&2; exit 2; }; shift ;;
       -d|--dirs|-k|--katalogi) [[ -n "${2:-}" ]] || { m err_missing "$1" >&2; exit 2; }; SEARCH_DIRS+=" ${2//,/ }"; shift 2 ;;
       --no-containers|--bez-kontenerow) NO_CONTAINERS=1; shift ;;
       --from) [[ -n "${2:-}" ]] || { m err_missing "$1" >&2; exit 2; }; C="$2"; shift 2 ;;
@@ -90,6 +94,39 @@ parse_args() {
       --lang=*) shift ;;
       -h|--help|--pomoc) m usage; exit 0 ;;
       *) m err_option "$1" "$0" >&2; exit 2 ;;
+    esac
+  done
+}
+
+set_format() {   # md | html | both (oba) → FORMAT
+  case "${1,,}" in
+    md|markdown) FORMAT=md ;;
+    html|htm) FORMAT=html ;;
+    both|oba|md+html) FORMAT=both ;;
+    *) return 1 ;;
+  esac
+}
+interactive() { [[ -t 0 && -t 2 ]]; }   # a person at a terminal (the tests replace it)
+# Report format: --format, else the extension of -o, else a question — only at a terminal and before the sudo password.
+# From cron, a pipe or ssh without -t nothing is asked: Markdown, as before.
+choose_format() {
+  local a
+  [[ -n "$FORMAT" ]] && return 0
+  if [[ -n "$OUTPUT" ]]; then
+    case "${OUTPUT,,}" in *.html|*.htm) FORMAT=html ;; *) FORMAT=md ;; esac
+    return 0
+  fi
+  FORMAT=md
+  interactive || return 0
+  m format_question >&2
+  while :; do
+    m format_prompt >&2
+    IFS= read -r a || { echo >&2; return 0; }   # end of input (Ctrl+D): as Enter
+    a="${a//[[:space:]]/}"
+    case "${a,,}" in
+      ''|1|md) FORMAT=md; return 0 ;;
+      2|html) FORMAT=html; return 0 ;;
+      3|both|oba) FORMAT=both; return 0 ;;
     esac
   done
 }
@@ -117,10 +154,10 @@ LEVELS=(CRIT WARN INFO OK)   # internal codes; displayed via m lvl_<code>
 
 
 # --- modules (definitions only) ---------------------------------------------------------------------
-# lib/core.sh first, then sections in order, then the report. Never sourced by root if others can modify them.
+# lib/core.sh first, then sections in order, then the HTML page and the report. Never sourced by root if others can modify them.
 load_modules() {
   local f
-  for f in "$SCRIPT_DIR/lib/core.sh" "$SCRIPT_DIR"/lib/[0-9][0-9]-*.sh "$SCRIPT_DIR/lib/report.sh"; do
+  for f in "$SCRIPT_DIR/lib/core.sh" "$SCRIPT_DIR"/lib/[0-9][0-9]-*.sh "$SCRIPT_DIR/lib/html.sh" "$SCRIPT_DIR/lib/report.sh"; do
     [[ -r "$f" ]] || { echo "Missing module: $f" >&2; exit 1; }
     need_root_owned "$f"
     # shellcheck disable=SC1090
@@ -145,6 +182,7 @@ run_collector() {
 
 main() {
   parse_args "$@"
+  choose_format   # before the sudo password: then the scan needs nobody
   local start=$SECONDS f
   run_collector
   progress "$SCANNER_NAME $VERSION — $([[ -n "$C" ]] && m mode_full || m mode_partial)"
