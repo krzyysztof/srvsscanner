@@ -94,8 +94,11 @@ section_web() {
   # One row per certificate: the same one under several paths (nginx's fullchain.pem starts with certbot's cert.pem)
   # is merged by its fingerprint. One that neither nginx nor Apache uses gets at most a WARN: certbot renews, and keeps,
   # every certificate it has. When an installed web server's configuration was not read, it counts as used.
+  # Thresholds follow the lifetime: renewal starts when a third of it is left (certbot 4+, ACME ARI), and Let's
+  # Encrypt issues 64-day certificates from 2027, 45-day ones from 2028. WARN under a third, CRIT under a sixth —
+  # at most CERT_WARN_DAYS / CERT_CRIT_DAYS, which is all there is for 90 days of validity or more.
   local -A shown by pem
-  local keys=() k f show u n=0 cn san iss end days key
+  local keys=() k f show u n=0 cn san iss beg end days key life warn crit
   while IFS='|' read -r f show; do
     u="$(awk -F'|' -v p="$show" '$2 == p { print $1 }' "$TMPD/certs.txt")"
     k=""; [[ -r "$f" ]] && k="$(openssl x509 -in "$f" -noout -fingerprint -sha256 2>/dev/null)"
@@ -112,19 +115,27 @@ section_web() {
     cn="$(openssl x509 -in "$f" -noout -subject -nameopt multiline 2>/dev/null | sed -nE 's/^[[:space:]]*commonName[[:space:]]*= //p')"
     san="$(openssl x509 -in "$f" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | sed -E 's/DNS://g; s/^[[:space:]]+//' | paste -sd' ')"
     iss="$(openssl x509 -in "$f" -noout -issuer -nameopt multiline 2>/dev/null | sed -nE 's/^[[:space:]]*(organizationName|commonName)[[:space:]]*= //p' | paste -sd' ')"
+    beg="$(openssl x509 -in "$f" -noout -startdate 2>/dev/null | cut -d= -f2)"
     end="$(openssl x509 -in "$f" -noout -enddate 2>/dev/null | cut -d= -f2)"
     key="$(openssl x509 -in "$f" -noout -text 2>/dev/null | sed -nE 's/^[[:space:]]*Public Key Algorithm: //p; s/^[[:space:]]*Public-Key: \((.*)\)/\1/p' | paste -sd' ')"
-    days="$(days_until "$end")"
+    days=""; [[ -n "$end" ]] && days="$(days_until "$end")"   # not a certificate: no dates (date -d "" is today)
     printf '%s\n' "$cn" ${san//,/ } >> "$DOMAINS"
     row "${shown[$k]}" "$cn${san:+ / $san}" "$iss" "$end" "${days:-?}" "$key" "$u"
     [[ -n "$days" ]] || continue
+    warn=$CERT_WARN_DAYS; crit=$CERT_CRIT_DAYS
+    if [[ -n "$beg" ]] && beg="$(date -d "$beg" +%s 2>/dev/null)" && life="$(date -d "$end" +%s 2>/dev/null)"; then
+      life=$(( (life - beg + 43200) / 86400 ))   # whole days: Let's Encrypt's "90 days" are 90 days minus 1 second
+      (( life / 3 < warn )) && warn=$(( life / 3 ))
+      (( life / 6 < crit )) && crit=$(( life / 6 ))
+      (( crit > 0 )) || crit=1   # days is 0 from a day before the end until a day after it
+    fi
     if [[ -n "$u" ]]; then   # used, or unknown
       if (( days < 0 )); then finding CRIT f_cert_expired "$cn" "$end"
-      elif (( days < CERT_CRIT_DAYS )); then finding CRIT f_cert_soon "$cn" "$days"
-      elif (( days < CERT_WARN_DAYS )); then finding WARN f_cert_soon "$cn" "$days"
+      elif (( days < crit )); then finding CRIT f_cert_soon "$cn" "$days"
+      elif (( days < warn )); then finding WARN f_cert_soon "$cn" "$days"
       else finding OK f_cert_ok "$cn" "$days"; fi
     elif (( days < 0 )); then finding WARN f_cert_unused_expired "$cn" "$end"
-    elif (( days < CERT_WARN_DAYS )); then finding WARN f_cert_unused_soon "$cn" "$days"
+    elif (( days < warn )); then finding WARN f_cert_unused_soon "$cn" "$days"
     else finding OK f_cert_ok "$cn" "$days"; fi
   done
 }

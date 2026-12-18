@@ -43,8 +43,8 @@ FORMAT=""            # md | html | both; empty: chosen by choose_format
 NO_CONTAINERS=0
 LANG_CODE=""
 IMAGE_MAX_DAYS=90     # older image in use → WARN
-CERT_WARN_DAYS=30
-CERT_CRIT_DAYS=14
+CERT_WARN_DAYS=30     # certificate: WARN / CRIT below this many days left — for shorter-lived
+CERT_CRIT_DAYS=14     # certificates below a third / a sixth of their lifetime (lib/10-web.sh)
 # Prefix for the system files read by sections 1, 2, 8, 10 (Apache and the certificates it names) and 11
 # (/etc, /usr, /var, /boot): empty = this machine. Other sections ignore it; web roots (DocumentRoot) stay real
 # paths, as section 12 scans this machine. Only the tests set it, after loading this file. Never taken from

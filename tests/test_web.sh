@@ -174,18 +174,19 @@ web() { reset_state; SECTION="10. Web & TLS"; section_web 2>/dev/null; close_sec
         body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"; }
 row_of() { grep -F "| $1 |" <<<"$body"; }   # the table row that starts with these paths
 # openssl cannot make a certificate that is already expired (-not_after needs OpenSSL 3.4+), so the
-# certificates are valid for N days from now and the scan pretends that "now" is 10 days later.
+# certificates are valid for N days from now and the scan pretends that "now" is 100 days later.
+# With 90 days of validity or more the thresholds are the plain ones: 30 days (WARN) and 14 days (CRIT).
 C="$(new_collected)"; mkdir "$C/certs"
 printf '%s\n' '# configuration file /etc/nginx/sites-enabled/app:' 'listen 443 ssl;' > "$C/nginx.txt"
 i=0
-for spec in "expired.example.com 1" "crit.example.com 15" "warn.example.com 30" "ok.example.com 400"; do
+for spec in "expired.example.com 95" "crit.example.com 105" "warn.example.com 120" "ok.example.com 490"; do
   read -r cn days <<<"$spec"; i=$((i + 1))
   mkcert "$C/certs/$i.pem" "$cn" "$days"
   echo "$i|/etc/ssl/$cn.pem" >> "$C/certs/index.txt"
   echo "ssl_certificate /etc/ssl/$cn.pem;" >> "$C/nginx.txt"
 done
 has() { [[ "$1" == nginx ]]; }   # nginx (the fake data above), no Apache
-NOW=$(( $(date +%s) + 10 * 86400 ))
+NOW=$(( $(date +%s) + 100 * 86400 ))
 web
 assert_contains "expired → CRIT"                "$findings" $'CRIT\tCertificate expired.example.com expired'
 assert_contains "~5 days left → CRIT"            "$findings" $'CRIT\tCertificate crit.example.com expires in '
@@ -197,7 +198,7 @@ rm -rf "$C"
 
 echo "-- the same certificate under two paths (nginx: fullchain.pem, certbot: live/*/cert.pem) → one row, one finding"
 C="$(new_collected)"; mkdir "$C/certs"; L=/etc/letsencrypt/live/a.example.com
-mkcert "$C/certs/1.pem" a.example.com 20; cp "$C/certs/1.pem" "$C/certs/2.pem"   # the collector copies the first one
+mkcert "$C/certs/1.pem" a.example.com 110; cp "$C/certs/1.pem" "$C/certs/2.pem"   # the collector copies the first one
 printf '%s\n' "1|$L/cert.pem" "2|$L/fullchain.pem" > "$C/certs/index.txt"
 printf '%s\n' '# configuration file /etc/nginx/sites-enabled/a:' "ssl_certificate $L/fullchain.pem;" > "$C/nginx.txt"
 web
@@ -209,8 +210,8 @@ rm -rf "$C"
 
 echo "-- certificates neither nginx nor Apache uses (certbot renews, and keeps, every one it has) → at most WARN"
 C="$(new_collected)"; mkdir "$C/certs"; L=/etc/letsencrypt/live
-mkcert "$C/certs/1.pem" old.example.com 1; mkcert "$C/certs/2.pem" soon.example.com 15
-mkcert "$C/certs/3.pem" fine.example.com 400
+mkcert "$C/certs/1.pem" old.example.com 95; mkcert "$C/certs/2.pem" soon.example.com 105
+mkcert "$C/certs/3.pem" fine.example.com 490
 printf '%s\n' "1|$L/old.example.com/cert.pem" "2|$L/soon.example.com/cert.pem" "3|$L/fine.example.com/cert.pem" \
   > "$C/certs/index.txt"
 printf '%s\n' '# configuration file /etc/nginx/nginx.conf:' 'server_tokens off;' > "$C/nginx.txt"
@@ -227,6 +228,31 @@ assert_contains "the table says nothing here uses it" "$(row_of "$L/old.example.
 web
 assert_contains "configuration not read: counts as used → CRIT" "$findings" $'CRIT\tCertificate old.example.com expired'
 assert_contains "the table says it is unknown"  "$(row_of "$L/old.example.com/cert.pem")" "| ? |"
+rm -rf "$C"
+
+echo "-- shorter certificates (Let's Encrypt: 64 days from 2027, 45 from 2028): thresholds follow the lifetime"
+# Renewal starts when a third of the lifetime is left (certbot 4+, ACME ARI): a 45-day certificate with 20 days left
+# is fine. WARN under a third (at most 30 days), CRIT under a sixth (at most 14 days).
+C="$(new_collected)"; mkdir "$C/certs"; T0=$(date +%s)
+mkcert "$C/certs/1.pem" short.example.com 45; echo "1|/etc/ssl/short.pem" > "$C/certs/index.txt"
+printf '%s\n' '# configuration file /etc/nginx/sites-enabled/s:' 'ssl_certificate /etc/ssl/short.pem;' > "$C/nginx.txt"
+NOW=$(( T0 + 25 * 86400 )); web
+assert_contains "45 days, ~20 left: not due for renewal yet → OK" "$findings" $'OK\tCertificate short.example.com valid for'
+NOW=$(( T0 + 35 * 86400 )); web
+assert_contains "~10 left (under a third) → WARN" "$findings" $'WARN\tCertificate short.example.com expires in'
+NOW=$(( T0 + 40 * 86400 )); web
+assert_contains "~5 left (under a sixth) → CRIT"  "$findings" $'CRIT\tCertificate short.example.com expires in'
+mkcert "$C/certs/1.pem" short.example.com 3; NOW=$(( T0 + 3 * 86400 + 3600 )); web   # days is 0 here, too
+assert_contains "3 days, expired an hour ago → CRIT" "$findings" $'CRIT\tCertificate short.example.com'
+rm -rf "$C"; NOW=$(( T0 + 100 * 86400 ))
+
+echo "-- a readable file that is not a certificate: no dates, no finding"
+C="$(new_collected)"; mkdir "$C/certs"; echo "not a certificate" > "$C/certs/1.pem"
+echo "1|/etc/ssl/junk.pem" > "$C/certs/index.txt"
+printf '%s\n' '# configuration file /etc/nginx/sites-enabled/j:' 'ssl_certificate /etc/ssl/junk.pem;' > "$C/nginx.txt"
+web
+assert_not_contains "no finding about it"       "$findings" $'\tCertificate '
+assert_contains "days unknown, used by nginx"   "$(row_of /etc/ssl/junk.pem)" "| ? | — | nginx |"
 rm -rf "$C"
 
 echo "-- certificate named in a fake Apache configuration: read under SYSROOT, shown with its real path"
