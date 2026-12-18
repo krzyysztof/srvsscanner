@@ -17,6 +17,31 @@ assert_contains "help text on stdout"                 "$(cat "$W/out")" "Usage"
 assert_eq "collect-root.sh executable (docs: sudo ./collect-root.sh)" \
   "$([[ -x "$ROOT/offline/collect-root.sh" ]] && echo yes || echo no)" yes
 
+echo "-- report format: --format, the name after -o, the question at a terminal"
+assert_eq "--format without a value: error, no hang" "$(cli --no-root --format)" 2
+assert_eq "--format pdf: error"                      "$(cli --no-root --format pdf)" 2
+assert_contains "... naming it"                      "$(cat "$W/err")" "Unknown format: pdf"
+# choose_format, with the terminal check replaced: ANSWERS OUTPUT TERMINAL(0 = yes) → the format; what it asked: $W/q
+fmt() {
+  printf '%s' "$1" | env LC_ALL=C LANG=C bash -c 'source "$1" >/dev/null 2>&1; LANG_CODE=en; load_lang; OUTPUT="$2"; t="$3"
+    interactive() { return "$t"; }; choose_format 2> "$4"; printf %s "$FORMAT"' _ "$S" "$2" "$3" "$W/q"
+}
+assert_eq "no terminal: Markdown"                    "$(fmt $'2\n' '' 1)" md
+assert_eq "... nothing asked"                        "$(cat "$W/q")" ""
+assert_eq "terminal, Enter: Markdown"                "$(fmt $'\n' '' 0)" md
+assert_contains "... after the question"             "$(cat "$W/q")" "Report format:"
+assert_eq "terminal, 2: HTML"                        "$(fmt $'2\n' '' 0)" html
+assert_eq "terminal, 3: both"                        "$(fmt $'3\n' '' 0)" both
+assert_eq "wrong answers: asked again"               "$(fmt $'x\n9\n 2 \n' '' 0)" html
+assert_eq "... three times"                          "$(grep -o 'Choose' "$W/q" | wc -l)" 3
+assert_eq "end of input: Markdown"                   "$(fmt '' '' 0)" md
+assert_eq "-o report.HTML: HTML, nothing asked"      "$(fmt $'3\n' r.HTML 0)" html
+assert_eq "-o report.md: Markdown"                   "$(fmt $'3\n' r.md 0)" md
+parsed() { env LC_ALL=C LANG=C bash -c 'source "$1" >/dev/null 2>&1; shift; parse_args "$@" 2>/dev/null; printf %s "$FORMAT"' _ "$S" "$@"; }
+assert_eq "--format oba"                             "$(parsed --format oba)" both
+assert_eq "--format=HTML"                            "$(parsed --format=HTML)" html
+assert_eq "-f md"                                    "$(parsed -f md)" md
+
 echo "-- PATH on Debian (no sbin directories for normal users)"
 assert_eq "sbin directories appended, order kept"    "$(sourced PATH PATH=/usr/local/bin:/usr/bin:/bin)" \
   "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"

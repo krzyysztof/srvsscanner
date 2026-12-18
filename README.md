@@ -3,7 +3,7 @@
 **English** · [Polski](#polski)
 
 A Bash tool that produces a **security & inventory report** of a Linux server (Ubuntu/Debian)
-as one Markdown file — **without secrets**.
+as a Markdown file, an HTML page, or both — **without secrets**.
 
 It covers:
 - OS support status, pending updates
@@ -22,7 +22,7 @@ The report starts with a summary: **CRITICAL / WARNING / INFO / OK**.
 | Path | What |
 |---|---|
 | `offline/srvsscanner.sh` | entry point: options, language, root collector, run order (runs as a normal user) |
-| `offline/lib/` | the engine — `core.sh` (helpers, redaction, anonymization), one file per section (`01-system.sh` … `14-hardening.sh`), `report.sh` |
+| `offline/lib/` | the engine — `core.sh` (helpers, redaction, anonymization), one file per section (`01-system.sh` … `14-hardening.sh`), `report.sh`, `html.sh` (the HTML page) |
 | `offline/collect-root.sh` | the only part run as root (~130 lines): read-only commands, keeps only what the report needs |
 | `offline/lang/en.sh`, `pl.sh` | report texts (English, Polish) |
 | `online/` | planned: known-vulnerability (CVE) check |
@@ -41,9 +41,17 @@ once) and processes everything else without privileges. `--no-root` skips root d
 a manual `sudo ./collect-root.sh`. Logged in as root itself, it runs entirely as root and loads only files owned by root.
 
 Options: `--lang CODE` report language (default: system locale, fallback English), `-d DIR` extra project
-directories (default `/var/www /srv /opt`), `-o FILE` report path, `--no-containers` skip `docker exec`, `-h` help.
+directories (default `/var/www /srv /opt`), `-o FILE` report path, `--format md|html|both` report format,
+`--no-containers` skip `docker exec`, `-h` help.
 Report goes to `~/srvsscanner-reports/` (`~/srvsscanner-raporty/` in Polish), mode 600. If it can't be saved, srvsscanner
 says so and exits with code 1.
+
+**Report format.** In a terminal srvsscanner first asks: Markdown (Enter), HTML or both. It asks before the sudo
+password, so the scan then runs on its own. From cron, a pipe or `ssh` without `-t` it asks nothing and writes Markdown.
+`--format` skips the question, and so does `-o`: a name ending in `.html` means HTML. The HTML page is made from the
+finished Markdown (after the redaction filter and the shortening), so it holds nothing the `.md` does not. It is one
+file with no scripts that loads nothing from the network: open it in any browser. It has a short table of contents and
+a summary that links to the sections, in a light or dark theme.
 
 ### Tests
 
@@ -81,7 +89,8 @@ trap secrets that must never reach the report.
   can't hide the rest of the report.
 - **Names from outside**: what other accounts or container images choose (process and file names, USER, VOLUME paths,
   labels, `os-release`) is only ever data: it can't run as a command, shift the report's columns or add links, images
-  or HTML to the report, and it reaches your terminal and the report without control characters.
+  or HTML to the report, and it reaches your terminal and the report without control characters. The HTML page escapes
+  every text, and its CSP forbids scripts and loading anything.
 - **Crontabs** of all accounts leave root as they are, into a directory only your account can read (srvsscanner
   deletes it at the end; after a manual `collect-root.sh`, delete it yourself). Variables set in them show no values
   (except `SHELL`, `PATH`, `MAILTO` and the like); secrets in the commands are masked by the filter.
@@ -102,7 +111,7 @@ identifiers, software versions also inside Docker containers and project lockfil
 ## Polski
 
 Narzędzie w Bashu, które tworzy **raport bezpieczeństwa i inwentarza** serwera Linux (Ubuntu/Debian)
-w jednym pliku Markdown — **bez sekretów**.
+w pliku Markdown, jako stronę HTML albo oba naraz — **bez sekretów**.
 
 Zakres:
 - wsparcie systemu, aktualizacje,
@@ -121,7 +130,7 @@ Na początku raportu jest podsumowanie: **KRYTYCZNE / UWAGA / INFO / OK**.
 | Ścieżka | Co to |
 |---|---|
 | `offline/srvsscanner.sh` | punkt startowy: opcje, język, kolektor roota, kolejność sekcji (działa jako zwykły użytkownik) |
-| `offline/lib/` | silnik — `core.sh` (pomocnicze, maskowanie, anonimizacja), plik na sekcję (`01-system.sh` … `14-hardening.sh`), `report.sh` |
+| `offline/lib/` | silnik — `core.sh` (pomocnicze, maskowanie, anonimizacja), plik na sekcję (`01-system.sh` … `14-hardening.sh`), `report.sh`, `html.sh` (strona HTML) |
 | `offline/collect-root.sh` | jedyna część uruchamiana jako root (~130 linii): komendy tylko do odczytu, zostawia tylko to, czego potrzebuje raport |
 | `offline/lang/en.sh`, `pl.sh` | teksty raportu (angielski, polski) |
 | `online/` | w planach: sprawdzanie znanych podatności (CVE) |
@@ -140,9 +149,17 @@ Uruchamiaj jako zwykły użytkownik, **nie przez sudo** (odmówi): skrypt sam st
 z ręcznego `sudo ./collect-root.sh`. Po zalogowaniu wprost jako root całość działa jako root i wczytuje tylko pliki roota.
 
 Opcje: `--lang KOD` język raportu (domyślnie z ustawień systemu, inaczej angielski), `-d KATALOG` dodatkowe
-katalogi projektów (domyślnie `/var/www /srv /opt`), `-o PLIK` ścieżka raportu, `--no-containers` bez `docker exec`,
+katalogi projektów (domyślnie `/var/www /srv /opt`), `-o PLIK` ścieżka raportu, `--format md|html|oba` format raportu,
+`--no-containers` bez `docker exec`,
 `-h` pomoc. Raport trafia do `~/srvsscanner-raporty/` (uprawnienia 600). Jeśli nie da się go zapisać, skaner to zgłasza
 i kończy z kodem 1.
+
+**Format raportu.** W terminalu skaner najpierw pyta: Markdown (Enter), HTML albo oba. Pyta przed hasłem sudo, więc
+potem skan idzie już sam. Z crona, przez potok albo przez `ssh` bez `-t` o nic nie pyta i zapisuje Markdown. Pytanie
+pomija `--format`, a także `-o`: nazwa z końcówką `.html` oznacza HTML. Strona HTML powstaje z gotowego Markdownu (po
+filtrze maskującym i skróceniu nazw), więc nie zawiera nic, czego nie ma w `.md`. To jeden plik bez skryptów, który nic
+nie pobiera z sieci: otworzysz go w każdej przeglądarce. Ma krótki spis i podsumowanie z odnośnikami do sekcji, w jasnym
+albo ciemnym motywie.
 
 ### Testy
 
@@ -181,6 +198,7 @@ podłożone nazwy, dowiązania, nazwane potoki i komendy w repozytoriach, sekret
 - **Nazwy z zewnątrz**: to, co wybierają inne konta albo obrazy kontenerów (nazwy procesów i plików, USER, ścieżki
   VOLUME, etykiety, `os-release`), jest zawsze tylko danymi: nie uruchomi się jako komenda, nie przesunie kolumn raportu
   i nie doda do niego linków, obrazków ani HTML, a na twój terminal i do raportu trafia bez znaków sterujących.
+  Strona HTML zabezpiecza każdy tekst, a jej CSP zabrania skryptów i pobierania czegokolwiek.
 - **Crontaby** wszystkich kont wychodzą od roota bez zmian, do katalogu dostępnego tylko dla twojego konta (skaner
   usuwa go na końcu; po ręcznym `collect-root.sh` usuń go sam). Zmienne ustawione w nich są bez wartości (poza
   `SHELL`, `PATH`, `MAILTO` i podobnymi); sekrety w komendach maskuje filtr.

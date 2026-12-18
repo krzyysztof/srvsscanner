@@ -14,7 +14,7 @@ appendix_packages() {
 }
 
 build_report() {
-  local secs="$1" file dir="" l lv txt sec f
+  local secs="$1" file dir="" l lv txt sec f mdf htmlf="" base
   for f in "$FINDINGS" "$BODY" "$APPENDIX" "$SKIPPED"; do   # first: a control character could split a secret or an IP
     strip_ctl < "$f" > "$f.clean"; mv "$f.clean" "$f"
   done
@@ -24,6 +24,11 @@ build_report() {
     mkdir -p "$dir" && chmod 700 "$dir"
     file="$dir/$(m report_prefix)-${HOST:0:3}-$(date +%Y-%m-%d-%H%M).md"
   fi
+  mdf="$file"
+  case "$FORMAT" in   # the HTML page is made from the finished .md; "html" alone keeps that .md only until the exit
+    html) mdf="$TMPD/report.md"; htmlf="$file"; [[ -n "$OUTPUT" ]] || htmlf="${file%.md}.html" ;;
+    both) base="$file"; [[ "${base,,}" =~ \.(md|html?)$ ]] && base="${base%.*}"; mdf="$base.md"; htmlf="$base.html" ;;
+  esac
   local -A cnt=()
   for l in "${LEVELS[@]}"; do cnt[$l]="$(awk -F'\t' -v p="$l" '$1 == p' "$FINDINGS" | grep -c .)"; done
   local counts; counts="$(for l in "${LEVELS[@]}"; do printf '%s: %s · ' "$(m "lvl_$l")" "${cnt[$l]}"; done)"; counts="${counts% · }"
@@ -34,7 +39,7 @@ build_report() {
     echo "| | |"
     echo "| --- | --- |"
     echo "| $(m h_date) | $(date '+%Y-%m-%d %H:%M %Z') |"
-    echo "| Scanner | $SCANNER_NAME $VERSION ($LANG_CODE) |"
+    echo "| $(m r_scanner) | $SCANNER_NAME $VERSION ($LANG_CODE) |"
     echo "| $(m r_mode) | $([[ -n "$C" ]] && m mode_full || m mode_partial) |"
     echo "| $(m r_duration) | $secs s |"
     echo
@@ -53,16 +58,22 @@ build_report() {
     if [[ -s "$APPENDIX" ]]; then echo; echo "## $(m appendix)"; cat "$APPENDIX"; fi   # "if": an empty appendix is no error
   } > "$raw"
   prepare_anonymization "$raw"
-  redact_secrets < "$raw" | md_masks | sed -E -f "$TMPD/anon.sed" > "$file.tmp" && mv "$file.tmp" "$file" \
-    || { rm -f "$file.tmp" "$raw"; m err_write "$file" >&2; return 1; }   # never "Report: …" for a file that is not there
+  redact_secrets < "$raw" | md_masks | sed -E -f "$TMPD/anon.sed" > "$mdf.tmp" && mv "$mdf.tmp" "$mdf" \
+    || { rm -f "$mdf.tmp" "$raw"; m err_write "$mdf" >&2; return 1; }   # never "Report: …" for a file that is not there
   rm -f "$raw"
-  chmod 600 "$file"
+  chmod 600 "$mdf"
+  if [[ -n "$htmlf" ]]; then
+    md_to_html "$mdf" "${cnt[CRIT]}" "${cnt[WARN]}" "${cnt[INFO]}" "${cnt[OK]}" "$([[ -s "$SKIPPED" ]] && echo 1 || echo 0)" \
+      > "$htmlf.tmp" && mv "$htmlf.tmp" "$htmlf" || { rm -f "$htmlf.tmp"; m err_write "$htmlf" >&2; return 1; }
+    chmod 600 "$htmlf"
+  fi
   {
     echo
     echo "$(m done_fmt "$secs") — ${counts// · /, }"
     awk -F'\t' '$1 == "CRIT" || $1 == "WARN" { print $1 "\t" $3 }' "$FINDINGS" \
       | while IFS=$'\t' read -r lv txt; do printf '  [%s] %s\n' "$(m "lvl_$lv")" "$txt"; done | md_plain | mask_ips | redact_secrets | sed -E -f "$TMPD/anon.sed"
-    echo "$(m report_path "$file")"
+    [[ "$FORMAT" == html ]] || echo "$(m report_path "$mdf")"
+    [[ -z "$htmlf" ]] || echo "$(m report_path "$htmlf")"
     [[ -n "$C" ]] || m partial_hint
     m delete_hint
   } >&2

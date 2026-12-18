@@ -3,6 +3,8 @@ srvsscanner-reports/
 srvsscanner-raporty/
 report-*.md
 raport-*.md
+report-*.html
+raport-*.html
 
 # Working notes / notatki robocze
 PLAN.md

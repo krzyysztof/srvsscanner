@@ -8,7 +8,8 @@ Użycie (uruchamiaj jako zwykły użytkownik — z sudo startuje tylko collect-r
   ./srvsscanner.sh                        pełny raport
   ./srvsscanner.sh --no-root              bez danych roota (część sekcji pominięta)
   ./srvsscanner.sh -d /home/app           dodatkowe katalogi projektów (domyślnie /var/www /srv /opt)
-  ./srvsscanner.sh -o raport.md           własna ścieżka raportu
+  ./srvsscanner.sh -o raport.md           własna ścieżka raportu (.html = raport HTML)
+  ./srvsscanner.sh --format html          format: md, html albo oba (bez tej opcji pyta w terminalu)
   ./srvsscanner.sh --no-containers        bez docker exec
   ./srvsscanner.sh --lang en              język raportu (dostępne: pliki w lang/)
   ./srvsscanner.sh --from KATALOG         dane z ręcznego „sudo ./collect-root.sh”
@@ -17,6 +18,7 @@ Raport: ~/srvsscanner-raporty/ (uprawnienia 600). Tylko odczyt, bez internetu.
 '
 M[err_missing]='Brak wartości po %s\n'
 M[err_option]='Nieznana opcja: %s (pomoc: %s --help)\n'
+M[err_format]='Nieznany format: %s (md, html, oba)\n'
 M[err_from]='To nie jest katalog z collect-root.sh: %s\n'
 M[err_write]='Nie udało się zapisać raportu: %s\n'
 M[sudo_prompt]='Dane roota: sudo uruchomi collect-root.sh (tylko odczyt, zobacz plik).\n'
@@ -41,6 +43,9 @@ M[done_fmt]='Gotowe (%s s)'
 M[report_path]='Raport: %s'
 M[partial_hint]='Raport częściowy (bez danych roota) — uruchom ./srvsscanner.sh bez --no-root i podaj hasło sudo.\n'
 M[delete_hint]='Po pobraniu usuń raport z serwera.\n'
+M[format_question]='Format raportu:\n  1) Markdown (.md) — do edytora, gita, porównywania raportów\n  2) HTML (.html)   — do przeglądarki\n  3) oba\n'
+M[format_prompt]='Wybierz [1-3, Enter = 1]: '
+M[r_scanner]='Skaner'
 M[lvl_CRIT]='KRYTYCZNE'
 M[lvl_WARN]='UWAGA'
 M[lvl_INFO]='INFO'
@@ -55,6 +60,24 @@ M[no_access]='brak dostępu'
 M[days_ago]='%s dni temu'
 M[in_days]='%s (za %s dni)'
 M[see_appx]='%s (w załącznikach)'
+
+# --- raport HTML ---
+M[html_kicker]='srvsscanner · raport bezpieczeństwa i inwentarza serwera'
+M[html_skip]='Przejdź do podsumowania'
+M[html_toc]='Spis'
+M[html_totop]='↑ Spis'
+M[html_tofix]='Do naprawy (%s)'
+M[html_tofix_sr]=' — do naprawy: %s'
+M[html_infos]='Informacje (%s)'
+M[html_oks]='W porządku (%s)'
+M[html_skips]='Pominięte (%s)'
+M[html_show]='Pokaż listę (%s)'
+M[html_line1]='linia'; M[html_line2]='linie'; M[html_line5]='linii'   # 1 / 2–4 (bez 12–14) / reszta
+M[html_v_crit_h]='Wymaga pilnej reakcji'; M[html_v_crit]='są problemy krytyczne (%s).'
+M[html_v_warn_h]='Do poprawy'; M[html_v_warn]='są ostrzeżenia (%s).'
+M[html_v_ok_h]='Bez poważnych problemów'; M[html_v_ok]='nie znaleziono problemów krytycznych ani ostrzeżeń.'
+M[html_v_partial]='Raport częściowy: część sprawdzeń wymaga sudo.'
+M[html_footer]='plik bez skryptów i bez zewnętrznych zasobów.'
 
 # --- nagłówki tabel ---
 M[h_item]='Parametr'; M[h_value]='Wartość'; M[h_setting]='Ustawienie'; M[h_state]='Stan'; M[h_file]='Plik'
