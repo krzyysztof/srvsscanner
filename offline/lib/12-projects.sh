@@ -137,7 +137,7 @@ section_projects() {
       fi
       IFS='|' read -r tb tc tu <<<"$(git_text "$d")"   # fills in whatever git did not give
       br="${br:-$tb}"; co="${co:-$tc}"; r="${r:-$tu}"
-      r="$(sed -E 's#^(.*[:/])([^/:]{3})[^/:]*/([^/]+)$#\1\2***/\3#' <<<"$r")"   # repo owner shortened
+      r="$(mask_repo_url "$r")"   # owner and groups shortened
       row "$d" "$br" "$co" "$dt" "$ch" "$r"
       [[ "$ch" =~ ^[0-9]+$ ]] && (( ch > 0 )) && finding INFO f_git_dirty "$d" "$ch"
     done

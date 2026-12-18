@@ -5,12 +5,16 @@
 
 CRON_JOBS=0
 
+# Variables set in a crontab (NAME=value) often hold passwords and tokens: only these well-known ones keep their value.
+CRON_VARS='SHELL|PATH|HOME|LANG|LANGUAGE|LC_[A-Z_]+|TZ|CRON_TZ|MAILTO|MAILFROM|LOGNAME|USER|RANDOM_DELAY|START_HOURS_RANGE'
+cron_vars() { sed -E "/^[[:space:]]*($CRON_VARS)[[:space:]]*=/b; s/^([[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*).+/\1***/"; }
+
 show_cron() {   # label file
   local lines; lines="$(grep -vE '^[[:space:]]*(#|$)' "$2" 2>/dev/null)"
   [[ -n "$lines" ]] || return 0
   CRON_JOBS=$((CRON_JOBS + $(grep -c . <<<"$lines")))
   out "**$(md "$1")**"; out ""
-  printf '%s\n' "$lines" | block
+  printf '%s\n' "$lines" | cron_vars | block
   grep -qE '>[[:space:]]*/dev/null' <<<"$lines" && finding INFO f_cron_devnull "$1"
   return 0
 }
