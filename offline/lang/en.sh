@@ -208,15 +208,19 @@ M[f_docker_group]='docker group (= root): %s'
 M[f_nopasswd]='sudo without password: %s'
 M[f_no_password]='Account %s has an empty password (not locked): su %s may work without one — sudo passwd -l %s'
 
-# --- 8. fail2ban ---
-M[s_fail2ban]='8. fail2ban'
+# --- 8. Brute-force protection ---
+M[s_fail2ban]='8. Brute-force protection'
 M[no_fail2ban]='fail2ban not installed.'
+M[tool_state]='%s: **%s**'
 M[service_state]='Service: **%s**'
 M[nr_jails]='jails and bans'
-M[f_f2b_missing]='No fail2ban — SSH brute force is not blocked'
+M[f_f2b_missing]='Nothing blocks SSH brute force — no running fail2ban, sshguard or CrowdSec with a bouncer'
 M[f_f2b_down]='fail2ban not running (%s)'
-M[f_f2b_ssh]='fail2ban protects SSH'
+M[f_ssh_guard]='%s protects SSH'
 M[f_f2b_no_sshd]='fail2ban has no sshd jail'
+M[f_cs_no_bouncer]='CrowdSec detects attacks but does not block them — its firewall bouncer is not running (crowdsec-firewall-bouncer)'
+M[f_cs_no_ssh]='CrowdSec has no SSH scenarios — cscli collections install crowdsecurity/sshd'
+M[f_cs_remote]='CrowdSec: the bouncer runs, the engine here does not (%s) — SSH is protected only if an engine elsewhere reads the logs of this server'
 
 # --- 9. Docker ---
 M[s_docker]='9. Docker'

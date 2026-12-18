@@ -207,15 +207,19 @@ M[f_docker_group]='Grupa docker (= root): %s'
 M[f_nopasswd]='sudo bez hasła: %s'
 M[f_no_password]='Konto %s ma puste hasło (nie zablokowane): su %s może wpuścić bez hasła — sudo passwd -l %s'
 
-# --- 8. fail2ban ---
-M[s_fail2ban]='8. fail2ban'
+# --- 8. Ochrona przed zgadywaniem haseł ---
+M[s_fail2ban]='8. Ochrona przed zgadywaniem haseł'
 M[no_fail2ban]='Brak fail2ban.'
+M[tool_state]='%s: **%s**'
 M[service_state]='Usługa: **%s**'
 M[nr_jails]='jaile i blokady'
-M[f_f2b_missing]='Brak fail2ban — próby łamania SSH nieblokowane'
+M[f_f2b_missing]='Nic nie blokuje zgadywania haseł SSH — nie działa fail2ban, sshguard ani CrowdSec z bouncerem'
 M[f_f2b_down]='fail2ban nie działa (%s)'
-M[f_f2b_ssh]='fail2ban chroni SSH'
+M[f_ssh_guard]='%s chroni SSH'
 M[f_f2b_no_sshd]='fail2ban bez jaila sshd'
+M[f_cs_no_bouncer]='CrowdSec wykrywa ataki, ale ich nie blokuje — nie działa bouncer zapory (crowdsec-firewall-bouncer)'
+M[f_cs_no_ssh]='CrowdSec bez scenariuszy SSH — cscli collections install crowdsecurity/sshd'
+M[f_cs_remote]='CrowdSec: bouncer działa, silnik tutaj nie (%s) — SSH jest chroniony tylko, jeśli silnik gdzie indziej czyta logi tego serwera'
 
 # --- 9. Docker ---
 M[s_docker]='9. Docker'

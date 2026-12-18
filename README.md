@@ -9,7 +9,7 @@ It covers:
 - OS support status, pending updates
 - software versions, also **inside Docker containers**
 - services, open ports, firewall
-- SSH, accounts, fail2ban
+- SSH, accounts, brute-force protection (fail2ban, sshguard, CrowdSec)
 - Docker
 - web servers: nginx, Apache, TLS certificates
 - databases on the host: PostgreSQL, MySQL/MariaDB, Redis, MongoDB
@@ -117,7 +117,7 @@ Zakres:
 - wsparcie systemu, aktualizacje,
 - wersje programów, także **w kontenerach Dockera**,
 - usługi, porty, firewall,
-- SSH, konta, fail2ban,
+- SSH, konta, ochrona przed zgadywaniem haseł (fail2ban, sshguard, CrowdSec),
 - Docker,
 - serwery WWW: nginx, Apache, certyfikaty TLS,
 - bazy danych na hoście: PostgreSQL, MySQL/MariaDB, Redis, MongoDB,
