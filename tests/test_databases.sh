@@ -31,12 +31,14 @@ password = FakeClientPass1
 [mysqld]
 bind-address = 0.0.0.0
 local_infile = 1
-skip-grant-tables"
+skip-grant-tables
+!includedir /etc/mysql/conf.d/"
 # debian.cnf (maintenance password) normally sits in /etc/mysql/, outside the files read; here it is in conf.d/,
-# where only the explicit exclusion keeps it out
+# which my.cnf includes: only the explicit exclusion keeps it out
 put /etc/mysql/conf.d/debian.cnf "[client]
 password = FakeDebianPass1
-port = 3999"   # a whitelisted key: shows whether the file was read at all
+[mysqld]
+port = 3999"   # a key that is shown: tells whether the file was read at all
 put /etc/redis/redis.conf "bind 0.0.0.0
 protected-mode no"
 put /etc/mongod.conf "net:
@@ -119,6 +121,99 @@ SYSROOT="$(mktemp -d)"; C=""
 run
 assert_contains "says there are none"            "$body" "No database servers installed on the host"
 rm -rf "$SYSROOT"
+
+echo "-- MySQL/MariaDB: option files as the server reads them — order, !include(dir), [groups], values"
+B="$(mktemp -d)"   # fake server binaries: which product and version my_ver reads from --version
+printf '#!/bin/sh\necho "/usr/sbin/mysqld  Ver 8.0.40-0ubuntu0.24.04.1 for Linux on x86_64 ((Ubuntu))"\n' > "$B/mysqld"
+chmod +x "$B/mysqld"
+assert_eq "my_ver: MySQL 8.0"                    "$(PATH="$B:$PATH" my_ver)" "mysql 8.0"
+printf '#!/bin/sh\necho "/usr/sbin/mariadbd  Ver 10.11.6-MariaDB-0+deb12u1 for debian-linux-gnu on x86_64 (Debian 12)"\n' > "$B/mariadbd"
+chmod +x "$B/mariadbd"
+assert_eq "my_ver: MariaDB 10.11"                "$(PATH="$B:$PATH" my_ver)" "mariadb 10.11"
+rm -rf "$B"
+MY_V=""; my_ver() { printf '%s' "$MY_V"; }   # from here on the fake server's version: unknown unless a test sets it
+UBU=$'!includedir /etc/mysql/conf.d/\n!includedir /etc/mysql/mysql.conf.d/'   # /etc/mysql/my.cnf on Ubuntu
+BIND0=$'WARN\tMySQL listens on all interfaces (bind-address 0.0.0.0)'
+INFILE=$'WARN\tMySQL local_infile enabled — allows reading client files'
+SKIPG=$'CRIT\tMySQL skip-grant-tables — no authentication at all'
+my_run() {   # my_run MY.CNF [PATH CONTENT]… — /etc/mysql/my.cnf and other files of a fake server, then the scan
+  SYSROOT="$(mktemp -d)"; C=""; MYSQLD=yes; put /etc/mysql/my.cnf "$1"; shift
+  while (($#)); do put "$1" "$2"; shift 2; done; run; rm -rf "$SYSROOT"; }
+my_run "$UBU" /etc/mysql/conf.d/mysql.cnf $'[mysql]\nlocal-infile = 1' \
+  /etc/mysql/mysql.conf.d/mysqld.cnf $'[mysqld]\nbind-address = 127.0.0.1\nmysqlx-bind-address = 127.0.0.1'
+assert_eq "Ubuntu files: local-infile in [mysql] is the client's → nothing" "$findings" ""
+assert_contains "files listed in the order the server reads them" "$body" \
+  '**MySQL/MariaDB** (`/etc/mysql/my.cnf /etc/mysql/conf.d/mysql.cnf /etc/mysql/mysql.conf.d/mysqld.cnf`)'
+my_run "$UBU" /etc/mysql/conf.d/zz.cnf $'[mysqld]\nbind-address = 0.0.0.0' \
+  /etc/mysql/mysql.conf.d/mysqld.cnf $'[mysqld]\nbind-address = 127.0.0.1'
+assert_eq "conf.d comes before mysql.conf.d: 127.0.0.1 wins" "$findings" ""
+my_run "$UBU"$'\n[mysqld]\nbind-address = 0.0.0.0' /etc/mysql/mysql.conf.d/mysqld.cnf $'[mysqld]\nbind-address = 127.0.0.1'
+assert_contains "set in my.cnf after !includedir: it wins" "$findings" "$BIND0"
+my_run $'[mysqld]\nbind-address = 127.0.0.1' /etc/my.cnf $'[mysqld]\nbind-address = 0.0.0.0'
+assert_eq "/etc/my.cnf is read first, /etc/mysql/my.cnf wins" "$findings" ""
+my_run $'[mysqld]\nbind-address = 127.0.0.1' /etc/mysql/conf.d/x.cnf $'[mysqld]\nbind-address = 0.0.0.0'
+assert_eq "a directory no !includedir names is not read" "$findings" ""
+my_run $'!includedir /etc/mysql/conf.d\n!include /etc/mysql/extra.conf' \
+  /etc/mysql/conf.d/a.cnf $'[mysqld]\nbind-address = 0.0.0.0' /etc/mysql/conf.d/Z.cnf $'[mysqld]\nbind-address = 10.0.0.5' \
+  /etc/mysql/conf.d/b.cnf.bak $'[mysqld]\nlocal-infile = 1' /etc/mysql/extra.conf $'[mysqld]\nskip-grant-tables'
+assert_contains "!includedir: byte order, Z.cnf before a.cnf" "$findings" "$BIND0"
+assert_not_contains "... only names ending in .cnf" "$findings" "local_infile"
+assert_contains "!include: one file, any name"   "$findings" "$SKIPG"
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nlocal-infile'
+assert_contains "local-infile without a value is ON" "$findings" "$INFILE"
+assert_contains "... and shown as ON"            "$body" "| local-infile | ON |"
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nlocal_infile = 1\nskip-local-infile'
+assert_eq "skip-local-infile turns it off again" "$findings" ""
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nloose-local-infile = TRUE'
+assert_contains "loose- prefix, TRUE → ON"       "$findings" "$INFILE"
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nenable-local-infile'
+assert_contains "enable-local-infile → ON"       "$findings" "$INFILE"
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nskip-local-infile = 0'
+assert_contains "skip-local-infile = 0 → ON (a double negation, as in the server)" "$findings" "$INFILE"
+my_run $'[mysqld]\nskip-networking = 0\nbind-address = 0.0.0.0'
+assert_contains "skip-networking = 0: the network is on → WARN" "$findings" "$BIND0"
+my_run $'[mysqld]\nskip_networking\nbind-address = 0.0.0.0'
+assert_eq "skip_networking: no TCP at all → nothing" "$findings" ""
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nskip-grant-tables = OFF'
+assert_eq "skip-grant-tables = OFF → nothing"    "$findings" ""
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nskip-grant-tables\ndisable-skip-grant-tables'
+assert_eq "disable-skip-grant-tables turns it off" "$findings" ""
+my_run $'[mysqld]\nbind-address = "0.0.0.0,::"   # all of them'
+assert_contains "a list with a wildcard, in quotes, with a comment → WARN" "$findings" \
+  $'WARN\tMySQL listens on all interfaces (bind-address 0.0.0.0,::)'
+my_run $'[mysqld]\nbind-address = 10.0.0.5,127.0.0.1'
+assert_eq "a list of single addresses → nothing" "$findings" ""
+my_run $'[mysqld]\n; bind-address = 127.0.0.1\nbind-address=0.0.0.0#all'
+assert_contains "; starts a comment line, # ends the value" "$findings" "$BIND0"
+MY_V="mariadb 10.11"
+my_run $'[mysqld]\nbind-address = 127.0.0.1\n[galera]\nbind-address = 0.0.0.0'
+assert_contains "MariaDB reads [galera]"         "$findings" "$BIND0"
+MY_V="mysql 8.0"
+my_run $'[mysqld]\nbind-address = 127.0.0.1\n[galera]\nbind-address = 0.0.0.0'
+assert_eq "MySQL does not"                       "$findings" ""
+my_run $'[mysqld]\nbind-address = 127.0.0.1\n[mysqld-8.0]\nlocal-infile = ON\n[mysqld-5.7]\nskip-grant-tables'
+assert_contains "[mysqld-8.0] counts on MySQL 8.0" "$findings" "$INFILE"
+assert_not_contains "... [mysqld-5.7] does not"  "$findings" "skip-grant-tables"
+MY_V=""
+my_run $'[MySQLd]\nbind-address = 127.0.0.1\n[client]\nlocal-infile = 1\n[server]\nskip-grant-tables'
+assert_not_contains "[client] is not the server's" "$findings" "local_infile"
+assert_not_contains "... [MySQLd] is (any letter case)" "$findings" "bind-address"
+assert_contains "... and so is [server]"         "$findings" "$SKIPG"
+my_run "$UBU" /etc/mysql/conf.d/x.cnf $'bind-address = 0.0.0.0\n[mysqld]\nlocal-infile = 1' \
+  /etc/mysql/mysql.conf.d/mysqld.cnf $'[mysqld]\nbind-address = 127.0.0.1'
+assert_eq "an option before any [group]: the server stops reading that file" "$findings" ""
+my_run $'[mysqld]\nbind-address = 0.0.0.0\n!include /etc/mysql/my.cnf'
+assert_contains "a file that includes itself: the scan ends, as the server does" "$findings" "$BIND0"
+SYSROOT="$(mktemp -d)"; C=""; MYSQLD=yes
+put /etc/mysql/my.cnf $'[mysqld]\nbind-address = 127.0.0.1\n!includedir /etc/mysql/conf.d/'
+put /etc/mysql/conf.d/ww.cnf $'[mysqld]\nbind-address = 0.0.0.0'; chmod 666 "$SYSROOT/etc/mysql/conf.d/ww.cnf"
+put /etc/mysql/conf.d/locked.cnf $'[mysqld]\nport = 3307'; chmod 000 "$SYSROOT/etc/mysql/conf.d/locked.cnf"
+run
+assert_eq "a world-writable file is skipped, as the server does" "$findings" ""
+if (( EUID )); then   # root reads everything
+  assert_contains "a file this account cannot read is noted" "$(cat "$SKIPPED")" "MySQL configuration (needs sudo)"
+fi
+rm -rf "$SYSROOT"; MYSQLD=no
 
 echo "-- collect-root.sh: trust rules for network connections in pg_hba.conf"
 HBA_TRUST="$(sed -nE "s/^HBA_TRUST='(.*)'$/\1/p" "$ROOT/offline/collect-root.sh")"

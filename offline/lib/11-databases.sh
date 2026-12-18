@@ -29,6 +29,62 @@ HBA_TRUST='{ sub(/\r$/, "") } /\\$/ { r = r substr($0, 1, length($0) - 1); next 
 REDIS_AUTH='function opn(s,   n, a, i, t, on, np) { n = split(s, a, " "); for (i = 3; i <= n; i++) { t = tolower(a[i]); gsub(/^["\047]|["\047]$/, "", t); if (t == "on") on = 1; else if (t == "off") on = 0; else if (t == "reset") { on = 0; np = 0 } else if (t == "nopass") np = 1; else if (t == "resetpass" || t ~ /^[>#]/) np = 0 } return on && np } { sub(/\r$/, ""); k = tolower($1) } k == "requirepass" { rp = ($2 == "\"\"" || $2 == "\047\047") ? "" : $2 } k == "user" && $2 == "default" { ud = $0 } k == "aclfile" { af = $2; gsub(/["\047]/, "", af) } END { if (af != "") { o = 1; while ((r = (getline l < (root af))) > 0) { split(l, w, " "); if (tolower(w[1]) == "user" && w[2] == "default") o = opn(l) } if (r < 0) { print "?"; exit } } else if (ud != "") o = opn(ud); else o = (rp == ""); print (o ? 0 : 1) }'
 redis_major() { t 5 redis-server --version 2>/dev/null | sed -nE 's/.* v=([0-9]+)\..*/\1/p' | head -n1; }
 
+# MySQL/MariaDB option files as the server reads them (checked against the source of both): /etc/my.cnf, then
+# /etc/mysql/my.cnf; the last value wins. my_cat puts the file(s) named by a !include / !includedir line in its place
+# (from a directory: the names that end in .cnf, in byte order — the scan runs in C.UTF-8), up to 10 levels deep, and
+# skips world-writable files, as the server does. debian.cnf (the maintenance password) is never read. Each file comes
+# between a "\fB<path>" and a "\fE" line, as its [group] ends with it; "\fU<path>" = a file this account cannot read.
+my_cat() {
+  local f="$1" d="${2:-0}" l p g re='^[[:space:]]*![[:space:]]*include(dir)?[[:space:]]+(.*[^[:space:]])'
+  MY_N=$(( ${MY_N:-0} + 1 )); (( MY_N <= 300 )) || return 0   # a guard against include loops
+  [[ -f "$f" && "${f##*/}" != debian.cnf ]] || return 0
+  [[ "$(stat -L -c %a -- "$f" 2>/dev/null)" != *[2367] ]] || return 0
+  p="${f#"$SYSROOT"}"; while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done   # "conf.d/" + "/x.cnf": one slash shown
+  [[ -r "$f" ]] || { printf '\fU%s\n' "$p"; return 0; }
+  printf '\fB%s\n' "$p"
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    if (( d < 10 )) && [[ "$l" =~ $re ]]; then
+      p="${BASH_REMATCH[2]}"; [[ "$p" == /* ]] || p="/$p"   # the server starts in /
+      if [[ -n "${BASH_REMATCH[1]}" ]]; then
+        for g in "$SYSROOT$p"/*.cnf; do my_cat "$g" $((d + 1)); done
+      else my_cat "$SYSROOT$p" $((d + 1)); fi
+    else printf '%s\n' "$l"; fi
+  done < "$f"
+  printf '\fE\n'
+}
+# The server's product and version, "mysql 8.0" / "mariadb 10.11" (empty when unknown): they decide which [groups] count.
+my_ver() {
+  { t 5 mariadbd --version || t 5 mysqld --version; } 2>/dev/null \
+    | sed -nE 's/.* Ver ([0-9]+\.[0-9]+)\.[0-9]+-MariaDB.*/mariadb \1/p; s/.* Ver ([0-9]+\.[0-9]+)\..*/mysql \1/p' | head -n1
+}
+# my_cat's output → "F/U<TAB>path" per file read / not readable, then "key<TAB>value" for the keys shown. Only the
+# server's [groups] count: [mysqld], [server], [mysqld-X.Y]; on MariaDB also [mariadb(d)], [mariadb(d)-X.Y],
+# [client-server] and [galera] (X.Y = its own version). Like the server: "#" outside quotes starts a comment, "-" = "_",
+# a boolean with no value is ON, the skip-/disable-/enable-/loose-/maximum- prefixes, an option before any [group]
+# makes it stop reading that file. Other keys (and the passwords of [client]) never leave this program.
+MY_OPTS='BEGIN { split(ver, V, " "); nk = split("bind-address skip-networking local-infile skip-grant-tables require-secure-transport port", KL, " "); for (i = 1; i <= nk; i++) K[KL[i]] = 1; B["skip-networking"] = B["local-infile"] = B["skip-grant-tables"] = B["require-secure-transport"] = 1 }
+function srv(g,   n, x) { n = g; x = ""; if (match(g, /-[0-9]+\.[0-9]+$/)) { n = substr(g, 1, RSTART - 1); x = substr(g, RSTART + 1) } if (x != "" && V[2] != "" && x != V[2]) return 0; if (n == "mysqld" || (x == "" && n == "server")) return 1; if (V[1] == "mysql") return 0; return n == "mariadb" || n == "mariadbd" || (x == "" && (n == "client-server" || n == "galera")) }
+function nocomment(s,   i, c, q, e) { q = ""; e = 0; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if ((c == "\"" || c == "\047") && !e) { if (q == "") q = c; else if (q == c) q = "" } if (q == "" && c == "#") return substr(s, 1, i - 1); e = (q != "" && c == "\\" && !e) } return s }
+index($0, "\fB") == 1 { G[++d] = g; g = "\n"; if (!bad) print "F\t" substr($0, 3); next }
+$0 == "\fE" { g = G[d--]; if (d < bad) bad = 0; next }
+index($0, "\fU") == 1 { if (!bad) print "U\t" substr($0, 3); next }
+bad { next }
+{ sub(/^[[:space:]]+/, "") }
+$0 == "" || /^[#;!]/ { next }
+/^\[/ { if (!(i = index($0, "]"))) { bad = d; next } g = substr($0, 2, i - 2); sub(/[[:space:]]+$/, "", g); g = tolower(g); next }
+g == "\n" { bad = d; next }
+!srv(g) { next }
+{ s = nocomment($0); v = ""; hv = (i = index(s, "=")) > 0; if (hv) { k = substr(s, 1, i - 1); v = substr(s, i + 1) } else k = s
+  sub(/[[:space:]]+$/, "", k); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); c = substr(v, 1, 1)
+  if (length(v) > 1 && (c == "\"" || c == "\047") && substr(v, length(v)) == c) v = substr(v, 2, length(v) - 2)
+  k = tolower(k); gsub(/_/, "-", k); p = ""
+  while (!(k in K) && match(k, /^(skip|disable|enable|maximum|loose)-/)) { p = substr(k, 1, RLENGTH - 1); k = substr(k, RLENGTH + 1) }
+  if (!(k in K) || p == "maximum") next
+  if (k in B) { if (p == "skip" || p == "disable") v = (hv && v == "0") ? "ON" : "OFF"; else if (p == "enable") v = (hv && v == "0") ? "OFF" : "ON"; else if (!hv) v = "ON"; else v = (tolower(v) ~ /^(1|on|true)$/) ? "ON" : "OFF" }
+  else if (!hv || p != "" && p != "loose") next
+  O[k] = v }
+END { for (i = 1; i <= nk; i++) if (KL[i] in O) print KL[i] "\t" O[KL[i]] }'
+
 section_databases() {
   h2 "$(m s_databases)"
   local found=0 f v k
@@ -55,27 +111,25 @@ section_databases() {
     [[ "${bad:-0}" -gt 0 ]] && finding CRIT f_pg_trust "$hba" "$bad"
   done
 
-  local mf=() cnf
-  for f in "$SYSROOT"/etc/mysql/my.cnf "$SYSROOT"/etc/mysql/mysql.conf.d/*.cnf "$SYSROOT"/etc/mysql/mariadb.conf.d/*.cnf \
-           "$SYSROOT"/etc/mysql/conf.d/*.cnf "$SYSROOT"/etc/my.cnf "$SYSROOT"/etc/my.cnf.d/*.cnf; do
-    [[ -f "$f" && -r "$f" && "$f" != */debian.cnf ]] && mf+=("$f")   # debian.cnf holds the maintenance password — never read
-  done
-  if (has mysqld || has mariadbd) && ((${#mf[@]})); then
-    found=1; out ""; out "**MySQL/MariaDB** (\`${mf[*]#"$SYSROOT"}\`)"; out ""
-    # whitelisted keys only — [client] sections may contain passwords
-    cnf="$TMPD/mysql-cnf.txt"
-    cat "${mf[@]}" 2>/dev/null | grep -iE '^[[:space:]]*(bind[-_]address|skip[-_]networking|local[-_]infile|skip[-_]grant[-_]tables|require[-_]secure[-_]transport|port)[[:space:]]*(=|$)' > "$cnf"
-    header "$(m h_setting)" "$(m h_value)"
-    for k in bind.address skip.networking local.infile skip.grant.tables require.secure.transport port; do
-      v="$(conf_val "$cnf" "$k")"; grep -qiE "^[[:space:]]*$k[[:space:]]*$" "$cnf" && v="${v:-on}"
-      row "${k//./-}" "$v"
-    done
-    v="$(conf_val "$cnf" bind.address)"
-    if grep -qiE '^[[:space:]]*skip.networking' "$cnf"; then :
-    elif [[ -z "$v" ]]; then finding WARN f_my_nobind
-    elif [[ "$v" == 0.0.0.0 || "$v" == "*" || "$v" == "::" ]]; then finding WARN f_my_bind "$v"; fi
-    [[ "$(conf_val "$cnf" local.infile)" =~ ^(1|ON|on)$ ]] && finding WARN f_my_infile
-    grep -qiE '^[[:space:]]*skip.grant.tables' "$cnf" && finding CRIT f_my_skipgrant
+  local -A myo=(); local mr=() mu=0
+  if has mysqld || has mariadbd; then
+    while IFS=$'\t' read -r k v; do
+      case "$k" in F) mr+=("$v") ;; U) mu=1 ;; *) myo[$k]="$v" ;; esac
+    done < <(for f in /etc/my.cnf /etc/mysql/my.cnf; do my_cat "$SYSROOT$f"; done | awk -v ver="$(my_ver)" "$MY_OPTS")
+    if (( ${#mr[@]} || mu )); then
+      v="${mr[*]}"; found=1; out ""; out "**MySQL/MariaDB**${v:+ (\`$v\`)}"; out ""
+      if ((${#mr[@]})); then
+        header "$(m h_setting)" "$(m h_value)"
+        for k in bind-address skip-networking local-infile skip-grant-tables require-secure-transport port; do row "$k" "${myo[$k]:-}"; done
+        v="${myo[bind-address]:-}"
+        if [[ "${myo[skip-networking]:-}" == ON ]]; then :   # no TCP at all
+        elif [[ -z "$v" ]]; then finding WARN f_my_nobind
+        elif any_addr "$v"; then finding WARN f_my_bind "$v"; fi
+        [[ "${myo[local-infile]:-}" == ON ]] && finding WARN f_my_infile
+        [[ "${myo[skip-grant-tables]:-}" == ON ]] && finding CRIT f_my_skipgrant
+      fi
+      (( mu )) && skipped sk_cfg_sudo MySQL
+    fi
   fi
 
   local pw prot bind
