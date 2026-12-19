@@ -35,7 +35,7 @@ if [[ $EUID -eq 0 && -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
 fi
 need_root_owned "${BASH_SOURCE[0]}"
 
-VERSION="0.2.1"
+VERSION="0.2.2"
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 SEARCH_DIRS="/var/www /srv /opt"
 OUTPUT=""

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- An open port that ufw blocks, or opens only to some addresses, is a note, not a warning.
+- License: PolyForm Shield 1.0.0.
+
 ## 0.2.1
 
 - SSH: `Match` blocks are checked too.
