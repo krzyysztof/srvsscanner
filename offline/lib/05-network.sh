@@ -19,9 +19,44 @@ risky_port() {
   case "$1" in
     3306) echo "MySQL/MariaDB" ;; 5432) echo "PostgreSQL" ;; 6379) echo "Redis" ;; 11211) echo "Memcached" ;;
     27017) echo "MongoDB" ;; 9200|9300) echo "Elasticsearch" ;; 5984) echo "CouchDB" ;; 8086) echo "InfluxDB" ;;
-    2379) echo "etcd" ;; 11434) echo "Ollama" ;; 9000) echo "PHP-FPM/MinIO" ;; *) return 1 ;;
+    2379) echo "etcd" ;; 11434) echo "Ollama" ;; 9000) echo "PHP-FPM/MinIO" ;; 33060) echo "MySQL X Protocol" ;; *) return 1 ;;
   esac
 }
+
+# How ufw treats incoming TCP to PORT, from "ufw status verbose" (root data). Rules: To, Action, From, as in
+#   3306/tcp                   ALLOW IN    10.0.0.0/8
+#   80,443/tcp (Nginx Full)    ALLOW IN    Anywhere (v6)
+#   6379 on eth1               ALLOW IN    Anywhere
+# Prints "any" (an ALLOW or LIMIT from anywhere covers it), "from|SOURCES" (only from these), "blocked" (deny by
+# default, nothing lets it in), or nothing: not known (ufw off, allow by default). When in doubt it counts as open: a
+# rule to one address of the host counts for all, a name without ports (ufw status without verbose) for every port.
+UFW_ACCESS='
+function covers(spec, port,   p, n, i, it, a) {
+  if (spec == "") return 1
+  p = spec; if (sub(/\/udp$/, "", p)) return 0
+  sub(/\/tcp$/, "", p); n = split(p, it, ",")
+  for (i = 1; i <= n; i++)
+    if (split(it[i], a, ":") == 2) { if (port >= a[1] + 0 && port <= a[2] + 0) return 1 }
+    else if (it[i] + 0 == port) return 1
+  return 0
+}
+function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+/^Status: / { active = ($2 == "active") }
+/^Default: / { deny = ($0 ~ /(deny|reject) \(incoming\)/) }
+match($0, / (ALLOW|LIMIT|DENY|REJECT)( (IN|OUT|FWD))?( |$)/) {
+  act = substr($0, RSTART + 1, RLENGTH - 1); to = substr($0, 1, RSTART - 1); from = substr($0, RSTART + RLENGTH)
+  if (act !~ /^(ALLOW|LIMIT)/ || act ~ /(OUT|FWD)/) next
+  gsub(/ \([^()]*(\([^()]*\))?[^()]*\)/, "", to); sub(/[[:space:]]#.*$/, "", from); gsub(/ \(v6\)/, "", from)
+  ifc = ""; if (match(to, / on [^ ]+/)) { ifc = substr(to, RSTART + 4, RLENGTH - 4); to = substr(to, 1, RSTART - 1) }
+  n = split(trim(to), w, " "); spec = (n && w[n] ~ /^[0-9][0-9,:]*(\/(tcp|udp))?$/) ? w[n] : ""
+  if (!covers(spec, port + 0)) next
+  from = trim(from)
+  if (from == "Anywhere" && ifc == "") { any = 1; next }
+  s = from (ifc == "" ? "" : " on " ifc)
+  if (!(s in seen)) { seen[s] = 1; list = list (list == "" ? "" : ", ") s }
+}
+END { if (!active || !deny) exit; if (any) print "any"; else if (list != "") print "from|" list; else print "blocked" }'
+ufw_access() { cf ufw.txt && awk -v port="$1" "$UFW_ACCESS" "$C/ufw.txt"; }   # PORT → as UFW_ACCESS
 
 addr_scope() {   # listening address as ss prints it → all | local | private | multicast | public
   local a="${1#\[}"; a="${a%%]*}"; a="${a%%\%*}"
@@ -66,7 +101,7 @@ section_network() {
     h3 "$(m h3_ports)"
     [[ -n "$C" ]] || { out "_$(m note_ports_nosudo)_"; out ""; }
     header "$(m h_protocol)" "$(m h_address)" "Port" "$(m h_process)" "$(m h_scope)"
-    local proto loc proc addr port scope svc sfx api
+    local proto loc proc addr port scope svc sfx api acc
     local -A seen=()
     api=" $(docker_api_ports) "
     while read -r proto loc proc; do
@@ -82,7 +117,13 @@ section_network() {
         seen[$proto/$port]=1; finding CRIT f_docker_tcp "$addr:$port"
       elif [[ "$scope" == all || "$scope" == public ]] && [[ "$proto" == tcp ]] && ! expected_port "$port"; then
         seen[$proto/$port]=1
-        if svc="$(risky_port "$port")"; then finding CRIT "f_risky_port$sfx" "$svc" "$port"
+        if svc="$(risky_port "$port")"; then
+          acc=""; [[ "$proc" == docker-proxy ]] || acc="$(ufw_access "$port")"   # Docker publishes around ufw
+          case "$acc" in
+            blocked) finding WARN "f_risky_ufw$sfx" "$svc" "$port" ;;
+            from\|*) finding WARN "f_risky_from$sfx" "$svc" "$port" "${acc#from|}" ;;
+            *)       finding CRIT "f_risky_port$sfx" "$svc" "$port" ;;
+          esac
         elif [[ "$proc" == docker-proxy ]]; then finding WARN f_container_port "$port"
         else finding WARN "f_open_port$sfx" "$port" "${proc:-?}"; fi
       elif [[ "$scope" == all || "$scope" == public ]] && [[ "$proto" == udp && "$port" != 68 && "$port" != 546 ]]; then
@@ -118,8 +159,10 @@ section_network() {
     [[ -n "$ufw_def" && "$ufw_def" != *"deny (incoming)"* && "$ufw_def" != *"reject (incoming)"* ]] && finding WARN f_ufw_allow "$ufw_def"
   elif [[ "$in_n" =~ ^[0-9]+$ ]] && (( in_n > 0 )); then
     finding INFO f_input_rules   # only rules on incoming traffic count: Docker's many rules do not protect the host
+  elif [[ -z "$C" ]]; then
+    out ""; needs_root nr_fw_rules   # nftables/iptables rules are root-only: no claim either way
   else
-    finding WARN f_no_firewall
+    finding WARN f_no_firewall   # a provider firewall (outside the server) is out of sight: the text says so
   fi
   [[ -s "$TMPD/ufw.txt" ]] && { out ""; out "$(m ufw_rules):"; out ""; block < "$TMPD/ufw.txt"; }
   return 0

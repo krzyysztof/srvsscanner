@@ -35,7 +35,7 @@ section_accounts() {
       [[ -n "$w" ]] && finding WARN f_nopasswd "$w"
     done < <(cat "$C/nopasswd.txt" 2>/dev/null)
     while read -r n; do   # collected with passwd -S: status only, no hashes
-      [[ -n "$n" ]] && finding CRIT f_no_password "$n" "$n"
+      [[ -n "$n" ]] && finding CRIT f_no_password "$n" "$n" "$n"
     done < <(cat "$C/no_password.txt" 2>/dev/null)
   fi
 }

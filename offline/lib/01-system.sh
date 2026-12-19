@@ -73,12 +73,23 @@ section_system() {
   fi
 
   h3 "$(m h3_disks)"
-  local x=(-x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x fuse.snapfuse) fs pct mnt
-  df -hPT "${x[@]}" 2>/dev/null | block
+  # A network share (NFS, SMB, sshfs…) that stopped answering makes df wait forever. df -l asks only the local file
+  # systems (it leaves the others out without touching them); each share got a df of its own (ask_shares, lib/core.sh).
+  local x=(-x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x fuse.snapfuse) fs pct mnt l rc i more=""
+  ask_shares
+  for mnt in "${DEAD_SHARES[@]}"; do finding WARN f_share_hung "$mnt" "$DF_SHARE_WAIT"; done
+  for i in "${!SHARE_MNT[@]}"; do
+    l="${SHARE_DF[i]}"; [[ -n "$l" ]] || continue
+    more+="$l"$'\n'; pct="$(awk '{ sub("%", "", $6); print $6; exit }' <<<"$l")"
+    [[ "$pct" =~ ^[0-9]+$ ]] && (( pct >= 90 )) && finding WARN f_disk "${SHARE_MNT[i]}" "$pct"
+  done
+  l="$(t 30 df -lhPT "${x[@]}" 2>/dev/null)"; rc=$?
+  if (( rc == 124 || rc == 137 )); then skipped sk_df_time 30; return 0; fi   # a local disk that hangs: the rest would too
+  printf '%s\n%s' "$l" "$more" | block
   while read -r fs pct mnt; do
     [[ "$pct" =~ ^[0-9]+$ ]] && (( pct >= 90 )) && finding WARN f_disk "$mnt" "$pct"
-  done < <(df -P "${x[@]}" 2>/dev/null | awk 'NR > 1 { sub("%", "", $5); print $1, $5, $6 }')
+  done < <(t 30 df -lP "${x[@]}" 2>/dev/null | awk 'NR > 1 { sub("%", "", $5); print $1, $5, $6 }')
   while read -r fs pct mnt; do
     [[ "$pct" =~ ^[0-9]+$ ]] && (( pct >= 90 )) && finding WARN f_inodes "$mnt" "$pct"
-  done < <(df -iP "${x[@]}" 2>/dev/null | awk 'NR > 1 { sub("%", "", $5); print $1, $5, $6 }')
+  done < <(t 30 df -liP "${x[@]}" 2>/dev/null | awk 'NR > 1 { sub("%", "", $5); print $1, $5, $6 }')
 }

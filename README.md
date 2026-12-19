@@ -9,7 +9,7 @@ It covers:
 - OS support status, pending updates
 - software versions, also **inside Docker containers**
 - services, open ports, firewall
-- SSH, accounts, fail2ban
+- SSH, accounts, brute-force protection (fail2ban, sshguard, CrowdSec)
 - Docker
 - web servers: nginx, Apache, TLS certificates
 - databases on the host: PostgreSQL, MySQL/MariaDB, Redis, MongoDB
@@ -23,7 +23,7 @@ The report starts with a summary: **CRITICAL / WARNING / INFO / OK**.
 |---|---|
 | `offline/srvsscanner.sh` | entry point: options, language, root collector, run order (runs as a normal user) |
 | `offline/lib/` | the engine — `core.sh` (helpers, redaction, anonymization), one file per section (`01-system.sh` … `14-hardening.sh`), `report.sh`, `html.sh` (the HTML page) |
-| `offline/collect-root.sh` | the only part run as root (~130 lines): read-only commands, keeps only what the report needs |
+| `offline/collect-root.sh` | the only part run as root (~175 lines): read-only commands, keeps only what the report needs |
 | `offline/lang/en.sh`, `pl.sh` | report texts (English, Polish) |
 | `online/` | planned: known-vulnerability (CVE) check |
 
@@ -117,7 +117,7 @@ Zakres:
 - wsparcie systemu, aktualizacje,
 - wersje programów, także **w kontenerach Dockera**,
 - usługi, porty, firewall,
-- SSH, konta, fail2ban,
+- SSH, konta, ochrona przed zgadywaniem haseł (fail2ban, sshguard, CrowdSec),
 - Docker,
 - serwery WWW: nginx, Apache, certyfikaty TLS,
 - bazy danych na hoście: PostgreSQL, MySQL/MariaDB, Redis, MongoDB,
@@ -131,7 +131,7 @@ Na początku raportu jest podsumowanie: **KRYTYCZNE / UWAGA / INFO / OK**.
 |---|---|
 | `offline/srvsscanner.sh` | punkt startowy: opcje, język, kolektor roota, kolejność sekcji (działa jako zwykły użytkownik) |
 | `offline/lib/` | silnik — `core.sh` (pomocnicze, maskowanie, anonimizacja), plik na sekcję (`01-system.sh` … `14-hardening.sh`), `report.sh`, `html.sh` (strona HTML) |
-| `offline/collect-root.sh` | jedyna część uruchamiana jako root (~130 linii): komendy tylko do odczytu, zostawia tylko to, czego potrzebuje raport |
+| `offline/collect-root.sh` | jedyna część uruchamiana jako root (~175 linii): komendy tylko do odczytu, zostawia tylko to, czego potrzebuje raport |
 | `offline/lang/en.sh`, `pl.sh` | teksty raportu (angielski, polski) |
 | `online/` | w planach: sprawdzanie znanych podatności (CVE) |
 

@@ -34,13 +34,53 @@ if has python3; then
 fi
 
 echo "-- private keys: a name with a newline or | is still one file, and still checked"
-K="$(mktemp -d)"; mkdir -p "$K/proj"
+K="$(mktemp -d)"; mkdir -p "$K/proj"; chmod 755 "$K" "$K/proj"   # mktemp -d, umask 077: 700, nobody else gets in
 : > "$K/proj/"$'two\nlines|x.key'; chmod 644 "$K/proj/"$'two\nlines|x.key'
 : > "$BODY"; : > "$FINDINGS"; SEARCH_DIRS="$K/proj"; ROOTS=(); WEBROOTS=()
 section_projects >/dev/null 2>&1
 assert_contains "one row, newline and | shown as ?"  "$(cat "$BODY")" "| $K/proj/two?lines?x.key |"
 assert_contains "world-readable → CRIT"             "$(cut -f1,3 "$FINDINGS")" $'CRIT\tKey '"$K/proj/two?lines?x.key is world-readable (644)"
 rm -rf "$K"
+
+echo "-- keys and .env: a directory that keeps others out protects what is in it"
+K="$(mktemp -d)"; mkdir -p "$K/proj/open" "$K/proj/closed"; chmod 755 "$K" "$K/proj" "$K/proj/open"
+chmod 700 "$K/proj/closed"
+: > "$K/proj/closed/a.key"; : > "$K/proj/closed/.env"; : > "$K/proj/open/.env"
+chmod 644 "$K/proj/closed/a.key" "$K/proj/closed/.env" "$K/proj/open/.env"   # others may read them…
+: > "$BODY"; : > "$FINDINGS"; SEARCH_DIRS="$K/proj"; ROOTS=(); WEBROOTS=()
+section_projects >/dev/null 2>&1
+fnd="$(cut -f1,3 "$FINDINGS")"; body="$(cat "$BODY")"
+assert_not_contains "key behind a 700 directory: no CRIT" "$fnd" "a.key"
+assert_contains "... the table says why"         "$(grep -F "| $K/proj/closed/a.key |" <<<"$body")" \
+  "| directory $K/proj/closed (700) keeps others out |"
+assert_not_contains ".env behind it: no WARN"   "$fnd" "closed/.env"
+assert_contains ".env on an open path → WARN"   "$fnd" $'WARN\t'"$K/proj/open/.env is world-readable (644)"
+rm -rf "$K"
+
+echo "-- keys in root-only places (collector data): the directories decide who gets there"
+K="$(mktemp -d)"; mkdir "$K/proj"; C="$(new_collected)"
+printf '%s\n' "/etc/ssl/private/a.key|root:root|644" "/srv/web/b.key|root:root|644" "/root/.ssh/id_ed25519|root:root|644" \
+  "/srv/app/c.key|root:www-data|640" "/srv/pub/d.key|root:www-data|640" "/srv/pub/e.key|root:root|644" \
+  "/home/jan/proj/f.key|jan:jan|644" > "$C/keys_perm.txt"
+dir_mode() { case "$1" in   # fake directories: mode, owner uid, group gid, group name
+  /etc/ssl/private) echo "710 0 110 ssl-cert" ;; /srv/web) echo "750 0 33 www-data" ;; /root) echo "700 0 0 root" ;;
+  /srv/app) echo "750 0 0 root" ;; /home/jan) echo "750 1001 1001 jan" ;; *) echo "755 0 0 root" ;; esac; }
+group_private() { [[ "$1" == "$2" ]]; }   # fake accounts: each one's own group, nobody else in it
+: > "$BODY"; : > "$FINDINGS"; SEARCH_DIRS="$K/proj"; ROOTS=(); WEBROOTS=()
+section_projects >/dev/null 2>&1
+fnd="$(cut -f1,3 "$FINDINGS")"; body="$(cat "$BODY")"
+assert_not_contains "/etc/ssl/private (710 root:ssl-cert): no finding" "$fnd" "a.key"
+assert_contains "... the table says why"         "$(grep -F "| /etc/ssl/private/a.key |" <<<"$body")" \
+  "| directory /etc/ssl/private (710) lets in only group ssl-cert |"
+assert_contains "644 behind 750 root:www-data → readable by www-data" "$fnd" \
+  $'WARN\tKey /srv/web/b.key is readable by group www-data (644)'
+assert_not_contains "/root (700): no finding"   "$fnd" "id_ed25519"
+assert_not_contains "group www-data cannot get into /srv/app (750 root:root)" "$fnd" "c.key"
+assert_not_contains "a user's own group lets only that user in (/home/jan 750 jan:jan)" "$fnd" "f.key"
+assert_contains "open path, group-readable → WARN, as before" "$fnd" $'WARN\tKey /srv/pub/d.key is readable by group www-data (640)'
+assert_contains "open path, world-readable → CRIT, as before" "$fnd" $'CRIT\tKey /srv/pub/e.key is world-readable (644)'
+source "$ROOT/offline/lib/12-projects.sh"   # the real dir_mode again
+rm -rf "$K" "$C"; C=""
 
 has git || { echo "  skipped: git is not installed"; finish; exit; }
 
@@ -76,7 +116,7 @@ EOF
 chmod +x "$W/bin/git"
 PATH="$W/bin:$PATH"
 
-run() { : > "$BODY"; : > "$FINDINGS"; : > "$W/git.log"; SEARCH_DIRS="$1"; ROOTS=(); WEBROOTS=()
+run() { : > "$BODY"; : > "$FINDINGS"; : > "$W/git.log"; SEARCH_DIRS="$1"; ROOTS=(); WEBROOTS=(); SHARE_NOTED=()
         section_projects >/dev/null 2>&1
         body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"; calls="$(cat "$W/git.log")"; }
 
@@ -128,4 +168,17 @@ assert_eq "group write, www-data's main group → not"   "$(ow)" no
 unset -f getent
 
 rm -rf "$W"
+echo "-- search roots on a network share that does not answer, or with one inside: skipped, with a note"
+K="$(mktemp -d)"; mkdir -p "$K/a" "$K/b/nfs" "$K/c"; chmod 755 "$K" "$K/a" "$K/b" "$K/b/nfs" "$K/c"
+for d in a b c; do printf 'X=1\n' > "$K/$d/.env"; chmod 644 "$K/$d/.env"; done
+DEAD_SHARES=("$K/a" "$K/b/nfs"); run "$K/a $K/b $K/c"; DEAD_SHARES=()
+assert_contains "a root on the share: a note"   "$body" "_Skipped: $K/a (network share does not respond)._"
+assert_contains "a share inside a root: a note" "$body" "_Skipped: $K/b (network share $K/b/nfs inside does not respond)._"
+assert_contains "the other roots are searched"  "$findings" "$K/c/.env is world-readable"
+assert_not_contains "... not those two"         "$findings" "$K/a/.env"
+assert_not_contains "... (the second one)"      "$findings" "$K/b/.env"
+DEAD_SHARES=(/home); run "$K/c"; DEAD_SHARES=()
+assert_eq "/home on one: its .ssh not looked at, one note" "$(grep -c '^_Skipped: /home (network share does not respond)._$' <<<"$body")" 1
+rm -rf "$K"
+
 finish

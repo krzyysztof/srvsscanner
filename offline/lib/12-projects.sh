@@ -47,6 +47,28 @@ git_safe() {
     -c log.showSignature=false "$@" < /dev/null 2>/dev/null
 }
 
+# --- who can get to a file through its directories (its own mode aside) ----------------------------------------
+dir_mode() { stat -c '%a %u %g %G' -- "$1" 2>/dev/null; }   # DIR → mode, owner uid, group gid, group name
+# path_gate FILE → "GATE|DIR|MODE". GATE: "" = everyone (each directory lets others pass), a group name = only that
+# group (each directory that keeps others out lets it pass), "-" = nobody else (no way in, or only for the owner, also
+# through the owner's own group, as /home/jan 750 jan:jan). DIR, MODE: the first directory that keeps others out.
+# A directory that cannot be looked at ends the walk: what is known so far stands.
+path_gate() {
+  local p d="" s a u g gn gate="" first="" parts=() dirs=(/)
+  p="$(readlink -m -- "$1" 2>/dev/null)"; p="${p:-$1}"
+  IFS=/ read -ra parts <<<"${p%/*}"
+  for s in "${parts[@]}"; do [[ -n "$s" ]] && d+="/$s" && dirs+=("$d"); done
+  for d in "${dirs[@]}"; do
+    read -r a u g gn <<<"$(dir_mode "$d")"; [[ "$a" =~ ^[0-7]+$ ]] || break
+    (( 8#$a & 8#001 )) && continue
+    [[ -n "$first" ]] || first="$d|$a"
+    if (( 8#$a & 8#010 )) && ! group_private "$g" "$u" && [[ -z "$gate" || "$gate" == "$gn" ]]; then gate="$gn"
+    else gate="-"; break; fi
+  done
+  echo "$gate|$first"
+}
+gate_note() { if [[ "$1" == - ]]; then m note_dir_closed "$2" "$3"; else m note_dir_group "$2" "$3" "$1"; fi; }   # GATE DIR MODE
+
 read_small() { [[ -f "$1" && ! -L "$1" ]] && head -c "${2:-4096}" -- "$1" 2>/dev/null; }   # regular file, size-capped
 
 git_text() {   # DIR → branch|commit|origin read from the files in .git (plain text: runs nothing)
@@ -113,7 +135,7 @@ for n, v, t in sorted(set(allp)): print("A|%s|%s|%s" % (n, v, t))
 section_projects() {
   h2 "$(m s_projects)"
   local k
-  for k in $SEARCH_DIRS; do [[ -d "$k" ]] && ROOTS+=("$k"); done
+  for k in $SEARCH_DIRS; do share_skip "$k" in && continue; [[ -d "$k" ]] && ROOTS+=("$k"); done   # see lib/core.sh
   ((${#ROOTS[@]})) || { out "$(m no_dirs "$SEARCH_DIRS")"; return; }
   out "$(m dirs_searched "${ROOTS[*]}")"
   [[ -n "$C" ]] || out "_$(m note_dirs_nosudo)_"
@@ -173,7 +195,7 @@ section_projects() {
   done
 
   h3 "$(m h3_env)"
-  local envs=() own perm target note
+  local envs=() own perm target note gate gd gm g
   mapfile -t envs < <(find "${ROOTS[@]}" -xdev -maxdepth 6 "${prune[@]}" \( -type f -o -type l \) -name '.env*' \
     ! -name '*.example' ! -name '*.sample' ! -name '*.dist' ! -name '*.template' -print 2>/dev/null | sort)
   if ((${#envs[@]} == 0)); then out "$(m none)"
@@ -182,8 +204,13 @@ section_projects() {
     for f in "${envs[@]}"; do
       note=""; [[ -L "$f" ]] && note="→ $(readlink "$f")"
       own="$(stat -L -c '%U:%G' "$f" 2>/dev/null)"; perm="$(stat -L -c '%a' "$f" 2>/dev/null)"
+      gate=""
+      if [[ "$perm" =~ ^[0-7]+$ ]] && (( 8#$perm & 8#044 )); then   # others or the group may read it: can they get there?
+        IFS='|' read -r gate gd gm <<<"$(path_gate "$f")"
+        [[ -z "$gate" ]] || note+="${note:+; }$(gate_note "$gate" "$gd" "$gm")"
+      fi
       row "$f" "${own:-?}" "${perm:-?}" "$note"
-      [[ "$perm" =~ ^[0-7]+$ ]] && (( 8#$perm & 8#004 )) && finding WARN f_env_world "$f" "$perm"
+      [[ "$perm" =~ ^[0-7]+$ ]] && (( 8#$perm & 8#004 )) && [[ -z "$gate" ]] && finding WARN f_env_world "$f" "$perm"
       target="$(readlink -f "$f")"
       for r in "${WEBROOTS[@]}"; do
         [[ "$f" == "$r"/* || "$target" == "$r"/* ]] && finding CRIT f_env_webroot "$f" "$r"
@@ -192,12 +219,14 @@ section_projects() {
   fi
 
   h3 "$(m h3_keys)"
-  local places=("${ROOTS[@]}") s keys=()
-  for s in /etc/nginx/ssl /etc/ssl/private /etc/letsencrypt/archive; do [[ -d "$s" ]] && places+=("$s"); done
+  local places=("${ROOTS[@]}") s keys=() sshd=()
+  for s in /etc/nginx/ssl /etc/ssl/private /etc/letsencrypt/archive; do share_skip "$s" in || { [[ -d "$s" ]] && places+=("$s"); }; done
+  share_skip /root || sshd+=(/root/.ssh)
+  if ! share_skip /home; then for s in /home/*; do share_skip "$s" || sshd+=("$s/.ssh"); done; fi   # /home/*: names only
   mapfile -t keys < <( { {
-    find "${places[@]}" -xdev -maxdepth 6 "${prune[@]}" -type f \( -name '*.key' -o -name '*.p12' -o -name '*.pfx' -o -name '*.jks' \
+    ((${#places[@]})) && find "${places[@]}" -xdev -maxdepth 6 "${prune[@]}" -type f \( -name '*.key' -o -name '*.p12' -o -name '*.pfx' -o -name '*.jks' \
       -o -name 'id_rsa' -o -name 'id_dsa' -o -name 'id_ecdsa' -o -name 'id_ed25519' -o -name 'id_*_sk' -o -name '*privkey*.pem' -o -name '*private*.pem' \) -print0 2>/dev/null
-    for s in /root/.ssh /home/*/.ssh; do
+    for s in "${sshd[@]}"; do
       [[ -d "$s" ]] && find "$s" -maxdepth 1 -type f ! -name '*.pub' ! -name 'known_hosts*' ! -name 'authorized_keys*' \
         ! -name config ! -name environment ! -name rc -print0 2>/dev/null
     done
@@ -206,13 +235,23 @@ section_projects() {
   } | awk -F'|' '!($1 in b) || b[$1] !~ /[|][^|]+[|]/ { b[$1] = $0 } END { for (k in b) print b[k] }' | sort )   # entry with owner/mode wins
   if ((${#keys[@]} == 0)); then out "$(m none_or_hidden)"
   else
-    header "$(m h_file)" "$(m h_owner)" "$(m h_mode)"
+    header "$(m h_file)" "$(m h_owner)" "$(m h_mode)" "$(m h_notes)"
     for e in "${keys[@]}"; do
       IFS='|' read -r f own perm <<<"$e"
-      row "$f" "${own:-?}" "${perm:-?}"
+      gate=""; note=""
+      if [[ "$perm" =~ ^[0-7]+$ ]] && (( 8#$perm & 8#044 )); then
+        IFS='|' read -r gate gd gm <<<"$(path_gate "$f")"
+        [[ -z "$gate" ]] || note="$(gate_note "$gate" "$gd" "$gm")"
+      fi
+      row "$f" "${own:-?}" "${perm:-?}" "$note"
       [[ "$perm" =~ ^[0-7]+$ ]] || continue
-      if (( 8#$perm & 8#004 )); then finding CRIT f_key_world "$f" "$perm"
-      elif (( 8#$perm & 8#040 )) && [[ "${own#*:}" != ssl-cert ]]; then finding WARN f_key_group "$f" "${own#*:}" "$perm"; fi
+      if (( 8#$perm & 8#004 )) && [[ -z "$gate" ]]; then finding CRIT f_key_world "$f" "$perm"
+      else   # who else reads it: the group that gets through the directories, or the key's group if it gets there
+        g=""
+        if (( 8#$perm & 8#004 )) && [[ "$gate" != - ]]; then g="$gate"
+        elif (( 8#$perm & 8#040 )) && [[ -z "$gate" || "$gate" == "${own#*:}" ]]; then g="${own#*:}"; fi
+        [[ -n "$g" && "$g" != ssl-cert ]] && finding WARN f_key_group "$f" "$g" "$perm"
+      fi
     done
   fi
 }
