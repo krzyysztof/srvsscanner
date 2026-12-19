@@ -106,6 +106,12 @@ srvsscanner answers a narrower question — *what runs on this web server, in wh
 its report is built to be handed over (to a colleague, a consultant or an AI assistant): no secrets, shortened
 identifiers, software versions also inside Docker containers and project lockfiles, ready for a CVE check.
 
+### License
+
+srvsscanner is licensed under the [PolyForm Shield License 1.0.0](LICENSE). You may use it, change it and pass it on,
+also at work; you may not use it to provide a product that competes with it or with the author's products built on it.
+The exact terms are in [LICENSE](LICENSE).
+
 ---
 
 ## Polski
@@ -214,3 +220,9 @@ obu. srvsscanner odpowiada na węższe pytanie — *co działa na tym serwerze W
 na zewnątrz* — a jego raport jest pomyślany tak, żeby można go było przekazać dalej (koledze, konsultantowi,
 asystentowi AI): bez sekretów, ze skróconymi identyfikatorami, z wersjami oprogramowania także w kontenerach Dockera
 i z lockfile'ami projektów, gotowy do sprawdzenia CVE.
+
+### Licencja
+
+srvsscanner jest udostępniony na licencji [PolyForm Shield License 1.0.0](LICENSE). Możesz go używać, zmieniać
+i przekazywać dalej, także w pracy; nie możesz na jego podstawie dostarczać produktu, który konkuruje z nim albo
+z produktami autora opartymi na nim. Wiążący jest tekst w [LICENSE](LICENSE).
