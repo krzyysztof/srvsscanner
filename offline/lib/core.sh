@@ -37,6 +37,43 @@ skipped() { local s; s="$(m "$@")"; out "_$(m skipped_label): ${s}._"; printf '%
 needs_root() { [[ -n "$C" ]] && return 0; skipped needs_sudo "$(m "$@")"; return 1; }
 cf() { [[ -n "$C" && -e "$C/$1" ]]; }   # collected file exists
 
+# --- network shares (NFS, SMB…) ----------------------------------------------------------------------------------
+# One that stopped answering makes whatever touches it wait forever: df, find, stat, even [[ -d ]] in this shell.
+# ask_shares (main, before the sections) asks each one once, by a df of its own with a time limit; after that the
+# checks only compare names. Shares are what df -l leaves out: host:path, //host/share for SMB, AFS (as in
+# collect-root.sh). /proc/mounts writes a space as \040.
+SHARE_MNT=(); SHARE_DF=(); DEAD_SHARES=(); SHARES_ASKED=""; declare -gA SHARE_NOTED=()
+ask_shares() {
+  [[ -z "$SHARES_ASKED" ]] || return 0; SHARES_ASKED=1
+  local fs mnt typ l rc
+  while read -r fs mnt typ _; do
+    [[ "$fs" == *:* || ( "$fs" == //* && "$typ" =~ ^(smbfs|smb3|cifs)$ ) || "$typ" =~ ^(afs|auristorfs)$ ]] || continue
+    mnt="$(printf '%b' "$mnt")"
+    l="$(t "$DF_SHARE_WAIT" df -hPT -- "$mnt" 2>/dev/null)"; rc=$?
+    if (( rc == 124 || rc == 137 )); then DEAD_SHARES+=("$mnt")
+    else SHARE_MNT+=("$mnt"); SHARE_DF+=("$(tail -n +2 <<<"$l")"); fi
+  done < <(cat "$SYSROOT/proc/self/mounts" 2>/dev/null)
+}
+# dead_share PATH [in] → the share that did not answer which PATH lies on; with "in" also one inside PATH (a search
+# through PATH would reach it). Exit 1: none. Compares names only: nothing is touched.
+dead_share() {
+  local d p="${1%/}"
+  for d in "${DEAD_SHARES[@]}"; do
+    [[ "$p" == "$d" || "$p" == "$d"/* || ( -n "${2:-}" && "$d" == "$p"/* ) ]] && { printf '%s\n' "$d"; return 0; }
+  done
+  return 1
+}
+# share_skip PATH [in] → as dead_share, and a note on what is left out (once per section). Never inside a table.
+share_skip() {
+  local d p="${1%/}"; d="$(dead_share "$@")" || return 1
+  if [[ "$p" == "$d" || "$p" == "$d"/* ]]; then
+    [[ -n "${SHARE_NOTED[$SECTION|$d]:-}" ]] || { SHARE_NOTED[$SECTION|$d]=1; skipped sk_share_dead "$(md "$d")"; }
+  elif [[ -z "${SHARE_NOTED[$SECTION|$p|$d]:-}" ]]; then
+    SHARE_NOTED[$SECTION|$p|$d]=1; skipped sk_share_inside "$(md "${p:-/}")" "$(md "$d")"
+  fi
+  return 0
+}
+
 close_section() {
   [[ -n "$SECTION" ]] || return 0
   local lines lv

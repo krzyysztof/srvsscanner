@@ -13,6 +13,7 @@ load_engine() {
 }
 finish() { printf '  %s passed, %s failed\n' "$PASS" "$FAIL"; (( FAIL == 0 )); }
 # clean report state between scenarios in one test file
-reset_state() { : > "$BODY"; : > "$FINDINGS"; : > "$SKIPPED"; rm -f "$TMPD"/sshd.txt "$TMPD"/keys.txt "$TMPD"/ufw.txt; SECTION=""; PRL=""; }
+reset_state() { : > "$BODY"; : > "$FINDINGS"; : > "$SKIPPED"; rm -f "$TMPD"/sshd.txt "$TMPD"/keys.txt "$TMPD"/ufw.txt; SECTION=""; PRL=""
+  SHARES_ASKED=""; SHARE_MNT=(); SHARE_DF=(); DEAD_SHARES=(); SHARE_NOTED=(); }
 # fake collect-root.sh directory: new_collected → path; write files into it with printf
 new_collected() { local d; d="$(mktemp -d)"; echo ok > "$d/complete"; echo "$d"; }

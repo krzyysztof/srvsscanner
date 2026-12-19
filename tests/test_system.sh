@@ -19,7 +19,7 @@ case " $* " in
   *" -liP "*)  printf '%s\n' 'Filesystem Inodes IUsed IFree IUse% Mounted on' '/dev/sda1 1000 950 50 95% /' '/dev/sdb1 1000 10 990 1% /data' ;;
   *" -lP "*)   printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on' '/dev/sda1 100 50 50 50% /' '/dev/sdb1 100 92 8 92% /data' ;;
   *" -lhPT "*) printf '%s\n' "$H" '/dev/sda1 ext4 100G 50G 50G 50% /' ;;
-  *" /mnt/dead "*) exec sleep 30 ;;
+  *" /mnt/dead "*) echo x >> "${0%/*}/dead.log"; exec sleep 30 ;;
   *" /mnt/nas "*) printf '%s\n' "$H" 'nas:/export nfs4 1.0T 100G 900G 10% /mnt/nas' ;;
   *" /mnt/smb "*) printf '%s\n' "$H" '//srv/share cifs 1.0T 950G 50G 95% /mnt/smb' ;;
   *" /mnt/a b "*) printf '%s\n' "$H" 'nas:/b nfs 1.0G 1.0G 0 100% /mnt/a b' ;;
@@ -102,6 +102,9 @@ assert_contains "\\040 in /proc/mounts is a space" "$findings" $'WARN\tDisk /mnt
 assert_contains "shares in the disk list"        "$body" "nas:/export nfs4 1.0T 100G 900G 10% /mnt/nas"
 assert_contains "... after the local disks"      "$body" $'/dev/sda1 ext4 100G 50G 50G 50% /\nnas:/export'
 assert_not_contains "//… is SMB only for SMB file systems" "$findings" "/mnt/fuse"
+ask_shares
+assert_eq "asked once: later checks only compare names" "$(grep -c . "$FAKEBIN/dead.log")" 1
+assert_eq "... it knows which one does not answer" "${DEAD_SHARES[*]}" "/mnt/dead"
 rm -rf "$SYSROOT"
 
 echo "-- newest kernel running, no reboot file, clock in sync; other flavours are not updates"

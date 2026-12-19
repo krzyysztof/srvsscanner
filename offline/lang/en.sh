@@ -112,6 +112,10 @@ M[f_ntp]='Clock not synchronized (NTP)'
 M[f_disk]='Disk %s is %s%% full'
 M[f_share_hung]='Network share %s does not respond (df waited %s s) — skipped'
 M[sk_df_time]='disk list (df did not finish in %s s)'
+M[sk_share_dead]='%s (network share does not respond)'
+M[sk_share_inside]='%s (network share %s inside does not respond)'
+M[sk_share_keys]='keys of accounts with a home on %s (network share does not respond)'
+M[share_no_answer]='no answer (network share)'
 M[f_inodes]='Running out of inodes on %s (%s%%)'
 
 # --- 2. Updates ---

@@ -256,4 +256,24 @@ assert_eq "missing key falls back"     "$(m no_such_key)"                       
 LANG_CODE=pl; load_lang
 assert_eq "Polish text"                "$(m f_disk / 95)"                         'Dysk / zajęty w 95%'
 
+echo "-- network shares that do not answer: names compared, nothing touched"
+LANG_CODE=en; load_lang
+DEAD_SHARES=(/mnt/nfs /home/jan)
+assert_eq "the share itself"                  "$(dead_share /mnt/nfs)"                   /mnt/nfs
+assert_eq "a path on it"                      "$(dead_share /mnt/nfs/a/b)"               /mnt/nfs
+assert_eq "trailing slash"                    "$(dead_share /home/jan/)"                 /home/jan
+assert_eq "a longer name is another place"    "$(dead_share /mnt/nfs2 || echo none)"     none
+assert_eq "its parent is not on it"           "$(dead_share /home || echo none)"         none
+assert_eq "... but with in, one is inside"    "$(dead_share /home in)"                   /home/jan
+assert_eq "/ holds every share"               "$(dead_share / in)"                       /mnt/nfs
+reset_state; DEAD_SHARES=(/mnt/nfs); SECTION="A"
+share_skip /mnt/nfs/x; share_skip /mnt/nfs/y; share_skip /mnt in; share_skip /mnt in
+SECTION="B"; share_skip /mnt/nfs
+assert_eq "one note per share, path and section" "$(cat "$SKIPPED")" \
+  $'A — /mnt/nfs (network share does not respond)\nA — /mnt (network share /mnt/nfs inside does not respond)\nB — /mnt/nfs (network share does not respond)'
+assert_contains "... in the report too"       "$(cat "$BODY")" "_Skipped: /mnt (network share /mnt/nfs inside does not respond)._"
+share_skip /srv && r=skipped || r=checked
+assert_eq "a path elsewhere is checked"       "$r" checked
+reset_state
+
 finish

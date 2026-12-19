@@ -296,4 +296,27 @@ assert_contains "... and checked"                "$findings" $'OK\tCertificate s
 assert_contains "... used by Apache"            "$(grep -F '| /etc/ssl/certs/app.pem |' <<<"$body")" "| Apache |"
 rm -rf "$SYSROOT"; SYSROOT=""
 
+echo "-- web roots and certificates on a network share that does not answer: never touched, a note"
+C="$(new_collected)"
+printf '%s\n' '# configuration file /etc/nginx/sites-enabled/app:' 'root /srv/nfs/app;' 'root /var/www;' > "$C/nginx.txt"
+has() { [[ "$1" == nginx ]]; }
+reset_state; DEAD_SHARES=(/srv/nfs /var/www/up); WEBROOTS=(); SECTION="10. Web & TLS"; web_nginx 2>/dev/null; close_section
+body="$(cat "$BODY")"
+assert_contains "a root on the share: a note"   "$body" "_Skipped: /srv/nfs (network share does not respond)._"
+assert_contains "a share inside a root: a note" "$body" "_Skipped: /var/www (network share /var/www/up inside does not respond)._"
+assert_eq "neither is searched later as a web root" "${WEBROOTS[*]}" ""
+rm -rf "$C"; C=""
+SYSROOT="$(mktemp -d)"
+has() { case "$1" in apache2) return 0 ;; nginx|httpd) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
+put /etc/apache2/sites-enabled/app.conf "SSLCertificateFile /srv/nfs/app.pem
+SSLCertificateFile /etc/ssl/ok.pem"
+mkdir -p "$SYSROOT/srv/nfs" "$SYSROOT/etc/ssl"
+mkcert "$SYSROOT/srv/nfs/app.pem" nfs.example.com 400; mkcert "$SYSROOT/etc/ssl/ok.pem" ok.example.com 400
+reset_state; DEAD_SHARES=("$SYSROOT/srv/nfs"); SECTION="10. Web & TLS"; section_web 2>/dev/null; close_section
+body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"
+assert_contains "a certificate on the share: not read" "$body" "| /srv/nfs/app.pem | no answer (network share) |"
+assert_not_contains "... nothing from it"        "$body$findings" "nfs.example.com"
+assert_contains "the others are checked"         "$findings" $'OK\tCertificate ok.example.com valid for'
+rm -rf "$SYSROOT"; SYSROOT=""
+
 finish

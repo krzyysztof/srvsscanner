@@ -74,18 +74,14 @@ section_system() {
 
   h3 "$(m h3_disks)"
   # A network share (NFS, SMB, sshfs…) that stopped answering makes df wait forever. df -l asks only the local file
-  # systems (it leaves the others out without touching them); each share gets a df of its own, with a time limit.
-  local x=(-x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x fuse.snapfuse) fs pct mnt typ l rc shares=() more=""
-  while read -r fs mnt typ _; do   # remote as df sees it: host:path, //host/share for SMB, AFS
-    [[ "$fs" == *:* || ( "$fs" == //* && "$typ" =~ ^(smbfs|smb3|cifs)$ ) || "$typ" =~ ^(afs|auristorfs)$ ]] \
-      && shares+=("$(printf '%b' "$mnt")")   # /proc/mounts writes a space as \040
-  done < <(cat "$SYSROOT/proc/self/mounts" 2>/dev/null)
-  for mnt in "${shares[@]}"; do
-    l="$(t "$DF_SHARE_WAIT" df -hPT -- "$mnt" 2>/dev/null)"; rc=$?
-    if (( rc == 124 || rc == 137 )); then finding WARN f_share_hung "$mnt" "$DF_SHARE_WAIT"; continue; fi
-    l="$(tail -n +2 <<<"$l")"; [[ -n "$l" ]] || continue
+  # systems (it leaves the others out without touching them); each share got a df of its own (ask_shares, lib/core.sh).
+  local x=(-x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x fuse.snapfuse) fs pct mnt l rc i more=""
+  ask_shares
+  for mnt in "${DEAD_SHARES[@]}"; do finding WARN f_share_hung "$mnt" "$DF_SHARE_WAIT"; done
+  for i in "${!SHARE_MNT[@]}"; do
+    l="${SHARE_DF[i]}"; [[ -n "$l" ]] || continue
     more+="$l"$'\n'; pct="$(awk '{ sub("%", "", $6); print $6; exit }' <<<"$l")"
-    [[ "$pct" =~ ^[0-9]+$ ]] && (( pct >= 90 )) && finding WARN f_disk "$mnt" "$pct"
+    [[ "$pct" =~ ^[0-9]+$ ]] && (( pct >= 90 )) && finding WARN f_disk "${SHARE_MNT[i]}" "$pct"
   done
   l="$(t 30 df -lhPT "${x[@]}" 2>/dev/null)"; rc=$?
   if (( rc == 124 || rc == 137 )); then skipped sk_df_time 30; return 0; fi   # a local disk that hangs: the rest would too

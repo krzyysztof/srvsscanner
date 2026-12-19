@@ -36,7 +36,7 @@ web_apache() {   # Apache: selected directives and checks — never the full con
     grep -qiE ': Header.*X-Content-Type-Options' "$cfg" || finding WARN f_no_xcto Apache
   fi
   local r
-  while read -r r; do r="${r//\"/}"; [[ -d "$r" ]] && WEBROOTS+=("$r"); done \
+  while read -r r; do r="${r//\"/}"; share_skip "$r" in && continue; [[ -d "$r" ]] && WEBROOTS+=("$r"); done \
     < <(sed -nE 's/^[^:]*: DocumentRoot[[:space:]]+(.*)$/\1/Ip' "$cfg" | sort -u)
   sed -nE 's/^[^:]*: SSLCertificateFile[[:space:]]+(.*[^[:space:]])[[:space:]]*$/Apache|\1/Ip' "$cfg" | tr -d '"' >> "$TMPD/certs.txt"
   sed -nE 's/^[^:]*: Server(Name|Alias)[[:space:]]+(.*)$/\2/Ip' "$cfg" | tr ' ' '\n' | grep -E '\.' >> "$DOMAINS"
@@ -66,7 +66,7 @@ web_nginx() {   # nginx: selected directives from nginx -T — never the full du
     grep -qiE '^[[:space:]]*add_header[[:space:]]+X-Content-Type-Options' "$cfg" || finding WARN f_no_xcto nginx
     out "_$(m note_headers)_"
   fi
-  while read -r r; do [[ -d "$r" ]] && WEBROOTS+=("$r"); done \
+  while read -r r; do share_skip "$r" in && continue; [[ -d "$r" ]] && WEBROOTS+=("$r"); done \
     < <(sed -nE 's/^[[:space:]]*root[[:space:]]+([^;]+);.*/\1/p' "$cfg" | sort -u)
   sed -nE 's/^[[:space:]]*ssl_certificate[[:space:]]+([^;]+);.*/nginx|\1/p' "$cfg" >> "$TMPD/certs.txt"
   sed -nE 's/^[[:space:]]*server_name[[:space:]]+([^;]+);.*/\1/p' "$cfg" | tr ' ' '\n' | grep -E '\.' >> "$DOMAINS"
@@ -101,7 +101,7 @@ section_web() {
   local keys=() k f show u n=0 cn san name iss beg end days key life warn crit
   while IFS='|' read -r f show; do
     u="$(awk -F'|' -v p="$show" '$2 == p { print $1 }' "$TMPD/certs.txt")"
-    k=""; [[ -r "$f" ]] && k="$(openssl x509 -in "$f" -noout -fingerprint -sha256 2>/dev/null)"
+    k=""; ! dead_share "$f" > /dev/null && [[ -r "$f" ]] && k="$(openssl x509 -in "$f" -noout -fingerprint -sha256 2>/dev/null)"
     [[ -n "$k" ]] || k="$((++n))"   # unreadable, or not a certificate: a row of its own
     if [[ -z "${shown[$k]+x}" ]]; then keys+=("$k"); pem[$k]="$f"; shown[$k]="$show"
     elif [[ -n "$u" ]]; then shown[$k]="$show, ${shown[$k]}"   # a path a web server uses goes first
@@ -111,6 +111,7 @@ section_web() {
   for k in "${keys[@]}"; do
     f="${pem[$k]}"; u="$(printf '%s\n' ${by[$k]} | paste -sd, | sed 's/,/, /g')"
     (( known )) || [[ -n "$u" ]] || u="?"
+    dead_share "$f" > /dev/null && { row "${shown[$k]}" "$(m share_no_answer)" "" "" "" "" "$u"; continue; }
     [[ -r "$f" ]] || { row "${shown[$k]}" "$(m no_access)" "" "" "" "" "$u"; continue; }
     cn="$(openssl x509 -in "$f" -noout -subject -nameopt multiline 2>/dev/null | sed -nE 's/^[[:space:]]*commonName[[:space:]]*= //p')"
     san="$(openssl x509 -in "$f" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | sed -E 's/DNS://g; s/^[[:space:]]+//' | paste -sd' ')"

@@ -116,7 +116,7 @@ EOF
 chmod +x "$W/bin/git"
 PATH="$W/bin:$PATH"
 
-run() { : > "$BODY"; : > "$FINDINGS"; : > "$W/git.log"; SEARCH_DIRS="$1"; ROOTS=(); WEBROOTS=()
+run() { : > "$BODY"; : > "$FINDINGS"; : > "$W/git.log"; SEARCH_DIRS="$1"; ROOTS=(); WEBROOTS=(); SHARE_NOTED=()
         section_projects >/dev/null 2>&1
         body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"; calls="$(cat "$W/git.log")"; }
 
@@ -168,4 +168,17 @@ assert_eq "group write, www-data's main group → not"   "$(ow)" no
 unset -f getent
 
 rm -rf "$W"
+echo "-- search roots on a network share that does not answer, or with one inside: skipped, with a note"
+K="$(mktemp -d)"; mkdir -p "$K/a" "$K/b/nfs" "$K/c"; chmod 755 "$K" "$K/a" "$K/b" "$K/b/nfs" "$K/c"
+for d in a b c; do printf 'X=1\n' > "$K/$d/.env"; chmod 644 "$K/$d/.env"; done
+DEAD_SHARES=("$K/a" "$K/b/nfs"); run "$K/a $K/b $K/c"; DEAD_SHARES=()
+assert_contains "a root on the share: a note"   "$body" "_Skipped: $K/a (network share does not respond)._"
+assert_contains "a share inside a root: a note" "$body" "_Skipped: $K/b (network share $K/b/nfs inside does not respond)._"
+assert_contains "the other roots are searched"  "$findings" "$K/c/.env is world-readable"
+assert_not_contains "... not those two"         "$findings" "$K/a/.env"
+assert_not_contains "... (the second one)"      "$findings" "$K/b/.env"
+DEAD_SHARES=(/home); run "$K/c"; DEAD_SHARES=()
+assert_eq "/home on one: its .ssh not looked at, one note" "$(grep -c '^_Skipped: /home (network share does not respond)._$' <<<"$body")" 1
+rm -rf "$K"
+
 finish

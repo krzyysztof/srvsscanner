@@ -103,10 +103,12 @@ section_ssh() {
   h3 "$(m h3_authkeys)"
   [[ -n "$C" ]] || out "_$(m note_keys_nosudo)_"
   header "$(m h_account)" "$(m h_type)" "$(m h_bits)" "$(m h_count)"
-  local name home f r bits rest type n entry
+  local name home f r bits rest type n entry d dead=()
   : > "$TMPD/keys.txt"
+  ((${#DEAD_SHARES[@]})) && mapfile -t dead < <(getent passwd | cut -d: -f6 | while IFS= read -r home; do dead_share "$home"; done | sort -u)
   { if cf keys.txt; then cat "$C/keys.txt"; else
     while IFS=: read -r name _ _ _ _ home _; do
+      dead_share "$home" > /dev/null && continue   # its share does not answer (a note under the table)
       for f in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
         # another account's file: it may be a named pipe or a link to a device — normal files only, with a time limit
         r="$(readlink -f -- "$f")" && [[ -f "$r" && -r "$r" && "$r" != /proc/* && "$r" != /sys/* ]] || continue
@@ -117,6 +119,7 @@ section_ssh() {
     row "$name" "$type" "$bits" "$n"
     echo "$entry" >> "$TMPD/keys.txt"
   done
+  if ((${#dead[@]})); then out ""; for d in "${dead[@]}"; do skipped sk_share_keys "$(md "$d")"; done; fi
   while IFS='|' read -r name type bits; do
     [[ "$type" == DSA ]] && finding WARN f_key_dsa "$name"
     [[ "$type" == RSA ]] && (( bits < 2048 )) && finding WARN f_key_rsa "$name" "$bits"

@@ -73,10 +73,26 @@ ssh_match() {   # $1 = file, $2 = condition it starts in ("*" = Match all), $3 =
 if [[ -x "$sshd_bin" ]]; then
   ssh_dir=/etc/ssh ssh_all=" "; ssh_match /etc/ssh/sshd_config "" "|/etc/ssh/sshd_config|" > "$OUT/sshd_match.txt"
 fi
+# Network shares that do not answer (NFS, SMB…): whatever touches one waits forever. Each share is asked once, with
+# a time limit — the shares df -l leaves out, as ask_shares in lib/core.sh — and the checks below skip them.
+dead_shares=()
+while read -r fs mnt typ _; do
+  [[ "$fs" == *:* || ( "$fs" == //* && "$typ" =~ ^(smbfs|smb3|cifs)$ ) || "$typ" =~ ^(afs|auristorfs)$ ]] || continue
+  mnt="$(printf '%b' "$mnt")"   # /proc/mounts writes a space as \040
+  timeout -k 3 10 stat -f -- "$mnt" < /dev/null > /dev/null 2>&1; rc=$?
+  (( rc == 124 || rc == 137 )) && dead_shares+=("$mnt")
+done < /proc/self/mounts
+on_dead() {   # PATH [in] → it lies on a share that did not answer; with "in": or one lies inside it. Names only.
+  local d p="${1%/}"
+  for d in "${dead_shares[@]}"; do [[ "$p" == "$d" || "$p" == "$d"/* || ( -n "${2:-}" && "$d" == "$p"/* ) ]] && return 0; done
+  return 1
+}
+
 # The account owns these files and may make them links to anything: never kernel files (/proc/kmsg never ends).
 key_types() {   # "account home" lines → account|type|bits
   local name home f r
   while read -r name home; do
+    on_dead "$home" && continue
     for f in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
       r="$(readlink -f -- "$f")" && [[ -f "$r" && "$r" != /proc/* && "$r" != /sys/* ]] || continue
       timeout -k 3 10 ssh-keygen -lf "$r" < /dev/null 2>/dev/null | while read -r bits _ rest; do t="${rest##*(}"; echo "$name|${t%)}|$bits"; done
@@ -174,8 +190,9 @@ has nginx && timeout 30 nginx -T 2>/dev/null | awk "$NGX_DIRS" > "$OUT/nginx.txt
 mkdir -p "$OUT/certs"; i=0
 { sed -nE 's/^[[:space:]]*ssl_certificate[[:space:]]+([^;]+);.*/\1/p' "$OUT/nginx.txt" 2>/dev/null
   grep -rhsiE '^[[:space:]]*SSLCertificateFile[[:space:]]' /etc/apache2 /etc/httpd | awk '{ print $2 }' | tr -d '"'
-  ls -1 /etc/letsencrypt/live/*/cert.pem 2>/dev/null
+  on_dead /etc/letsencrypt/live in || ls -1 /etc/letsencrypt/live/*/cert.pem 2>/dev/null
 } | sort -u | while read -r f; do
+  on_dead "$f" && continue
   i=$((i + 1)); timeout -k 3 10 openssl x509 -in "$f" -out "$OUT/certs/$i.pem" < /dev/null 2>/dev/null && echo "$i|$f"
 done > "$OUT/certs/index.txt"
 
@@ -243,9 +260,13 @@ done > "$OUT/redis.txt"
 
 # --- private keys in root-only places: path, owner, mode (contents never read) ---
 # file names may contain a newline or "|" (one line per file, "|" between fields): both shown as "?"
-{ find /etc/nginx/ssl /etc/ssl/private /etc/letsencrypt/archive -xdev -maxdepth 4 -type f \( -name '*.key' -o -name '*.p12' \
+places=(); homes=()
+for d in /etc/nginx/ssl /etc/ssl/private /etc/letsencrypt/archive; do on_dead "$d" in || places+=("$d"); done
+on_dead /root || homes+=(/root/.ssh)
+on_dead /home || for h in /home/*; do on_dead "$h" || homes+=("$h/.ssh"); done   # /home/*: names only
+{ ((${#places[@]})) && find "${places[@]}" -xdev -maxdepth 4 -type f \( -name '*.key' -o -name '*.p12' \
     -o -name '*.pfx' -o -name '*privkey*.pem' -o -name '*private*.pem' \) -print0 2>/dev/null
-  for d in /root/.ssh /home/*/.ssh; do
+  for d in "${homes[@]}"; do
     [[ -d "$d" ]] && find "$d" -maxdepth 1 -type f ! -name '*.pub' ! -name 'known_hosts*' ! -name 'authorized_keys*' \
       ! -name config ! -name environment ! -name rc -print0 2>/dev/null
   done

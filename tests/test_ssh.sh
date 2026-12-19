@@ -153,6 +153,49 @@ else
   echo "  skipped: ssh-keygen is not installed"
 fi
 
+echo "-- a home on a network share that does not answer: never touched, a note under the table"
+if has ssh-keygen; then
+  K="$(mktemp -d)"; mkdir -p "$K"/{alice,nfs/bob}/.ssh "$K/bin"
+  ssh-keygen -q -t ed25519 -N '' -C test -f "$K/key"
+  cp "$K/key.pub" "$K/alice/.ssh/authorized_keys"; cp "$K/key.pub" "$K/nfs/bob/.ssh/authorized_keys"
+  printf '#!/bin/sh\nexit 0\n' > "$K/bin/sshd"; chmod +x "$K/bin/sshd"
+  printf '#!/bin/sh\necho "$*" >> "%s/calls"\nexec "%s" "$@"\n' "$K" "$(command -v ssh-keygen)" > "$K/bin/ssh-keygen"
+  chmod +x "$K/bin/ssh-keygen"   # logs every call
+  scan() { K="$K" PATH="$K/bin:$PATH" timeout 30 bash -c 'source "$ROOT/tests/lib.sh"; load_engine
+    getent() { printf "%s\n" "alice:x:1001:1001::$K/alice:/bin/bash" "bob:x:1002:1002::$K/nfs/bob:/bin/bash"; }
+    C=""; [[ "$1" == root ]] && { C="$(new_collected)"; echo "alice|ED25519|256" > "$C/keys.txt"; }
+    DEAD_SHARES=("$K/nfs"); SECTION="6. SSH"; section_ssh 2>/dev/null; cat "$BODY"; [[ -n "$C" ]] && rm -rf "$C"' _ "${1:-}"; }
+  note=$'| alice | ED25519 | 256 | 1 |\n\n_Skipped: keys of accounts with a home on '"$K"'/nfs (network share does not respond)._'
+  body="$(scan)"
+  assert_contains "the other accounts are read"   "$body" "| alice | ED25519 | 256 | 1 |"
+  assert_not_contains "... not the one on the share" "$body" "| bob |"
+  assert_not_contains "... its file never opened" "$(cat "$K/calls" 2>/dev/null)" "/nfs/"
+  assert_contains "a note under the table"        "$body" "$note"
+  assert_contains "root data: the same note"      "$(scan root)" "$note"
+  rm -rf "$K"
+else
+  echo "  skipped: ssh-keygen is not installed"
+fi
+
+echo "-- collect-root.sh: the shares the scan asks; a home on one that does not answer is never touched"
+rule() { grep -F '[[ "$fs" == *:*' "$1" | sed 's/^ *//'; }
+assert_eq "the same shares as ask_shares"        "$(rule "$ROOT/offline/collect-root.sh")" "$(rule "$ROOT/offline/lib/core.sh")"
+od="$(sed -n '/^on_dead()/,/^}/p' "$ROOT/offline/collect-root.sh")"
+assert_eq "on_dead: on it / one inside / elsewhere" \
+  "$(bash -c "$od"'; dead_shares=(/home/jan); for p in /home/jan/.ssh "/home in" /home /srv; do on_dead $p && echo y || echo n; done')" $'y\ny\nn\nn'
+if has ssh-keygen; then
+  K="$(mktemp -d)"; mkdir -p "$K"/{alice,nfs/bob}/.ssh "$K/bin"
+  ssh-keygen -q -t ed25519 -N '' -C test -f "$K/key"
+  cp "$K/key.pub" "$K/alice/.ssh/authorized_keys"; cp "$K/key.pub" "$K/nfs/bob/.ssh/authorized_keys"
+  printf '#!/bin/sh\necho "$*" >> "%s/calls"\nexec "%s" "$@"\n' "$K" "$(command -v ssh-keygen)" > "$K/bin/ssh-keygen"
+  chmod +x "$K/bin/ssh-keygen"
+  kt="$(sed -n '/^key_types()/,/^}/p' "$ROOT/offline/collect-root.sh")"
+  res="$(printf '%s\n' "alice $K/alice" "bob $K/nfs/bob" | PATH="$K/bin:$PATH" timeout 30 bash -c "$od; $kt"'; dead_shares=("$1"); key_types' _ "$K/nfs")"
+  assert_contains "a home elsewhere: read"         "$res" "alice|ED25519|256"
+  assert_not_contains "a home on the share: not touched" "$res$(cat "$K/calls" 2>/dev/null)" "bob"
+  rm -rf "$K"
+fi
+
 echo "-- collect-root.sh: authorized_keys may be a link — root follows it to normal files only"
 if has ssh-keygen; then
   K="$(mktemp -d)"; mkdir -p "$K"/{alice,bob,carol,dave}/.ssh "$K/bin"

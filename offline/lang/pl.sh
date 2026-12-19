@@ -111,6 +111,10 @@ M[f_ntp]='Zegar bez synchronizacji NTP'
 M[f_disk]='Dysk %s zajęty w %s%%'
 M[f_share_hung]='Udział sieciowy %s nie odpowiada (df czekał %s s) — pominięty'
 M[sk_df_time]='lista dysków (df nie skończył w %s s)'
+M[sk_share_dead]='%s (udział sieciowy nie odpowiada)'
+M[sk_share_inside]='%s (w środku udział sieciowy %s nie odpowiada)'
+M[sk_share_keys]='klucze kont z katalogiem domowym na %s (udział sieciowy nie odpowiada)'
+M[share_no_answer]='nie odpowiada (udział sieciowy)'
 M[f_inodes]='Kończą się i-węzły na %s (%s%%)'
 
 # --- 2. Aktualizacje ---

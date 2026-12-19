@@ -58,18 +58,27 @@ section_hardening() {
   done
   local tmpopt; tmpopt="$(findmnt -no OPTIONS /tmp 2>/dev/null)"
   row "/tmp" "${tmpopt:-/}"
-  local homes; homes="$(for f in /home/*; do [[ -d "$f" ]] && perm="$(stat -c '%a' "$f")" && (( 8#$perm & 8#005 )) && echo "$f ($perm)"; done | join_list)"
+  local homes="" d dead=()   # /home/*: names only; a home on a share that does not answer is not touched
+  if d="$(dead_share /home)"; then dead+=("$d")
+  else
+    for f in /home/*; do
+      if d="$(dead_share "$f")"; then dead+=("$d"); continue; fi
+      [[ -d "$f" ]] && perm="$(stat -c '%a' "$f")" && (( 8#$perm & 8#005 )) && homes+="${homes:+, }$f ($perm)"
+    done
+  fi
   row "$(m r_homes_open)" "${homes:-—}"
   [[ -n "$homes" ]] && finding INFO f_homes_open "$homes"
+  if ((${#dead[@]})); then out ""; for d in "${dead[@]}"; do share_skip "$d"; done; fi
 
   h3 "$(m h3_world_writable)"
-  local ww
-  ww="$(t 120 find /etc /usr/local /opt /srv /var/www -xdev \( -type f -perm -0002 -o -type d -perm -0002 ! -perm -1000 \) -print 2>/dev/null | sort | head -n 30)"
+  local ww wd=()
+  for d in /etc /usr/local /opt /srv /var/www; do share_skip "$d" in || wd+=("$d"); done
+  ww="$( ((${#wd[@]})) && t 120 find "${wd[@]}" -xdev \( -type f -perm -0002 -o -type d -perm -0002 ! -perm -1000 \) -print 2>/dev/null | sort | head -n 30)"
   if [[ -n "$ww" ]]; then
     printf '%s\n' "$ww" | block
     finding WARN f_world_writable "$(grep -c . <<<"$ww")"
   else
-    out "$(m none_in "/etc /usr/local /opt /srv /var/www")"
+    out "$(m none_in "${wd[*]}")"
   fi
 
   if needs_root nr_hardening; then

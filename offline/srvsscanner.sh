@@ -45,7 +45,7 @@ LANG_CODE=""
 IMAGE_MAX_DAYS=90     # older image in use → WARN
 CERT_WARN_DAYS=30     # certificate: WARN / CRIT below this many days left — for shorter-lived
 CERT_CRIT_DAYS=14     # certificates below a third / a sixth of their lifetime (lib/10-web.sh)
-DF_SHARE_WAIT=10      # seconds df may wait for one network share (NFS, SMB…) before it counts as not responding
+DF_SHARE_WAIT=10      # seconds a network share (NFS, SMB…) has to answer df; one that does not is skipped everywhere
 # Prefix for the system files read by sections 1, 2, 8, 10 (Apache and the certificates it names) and 11
 # (/etc, /usr, /var, /boot, /proc/self/mounts): empty = this machine. Other sections ignore it; web roots
 # (DocumentRoot) stay real paths, as section 12 scans this machine. Only the tests set it, after loading this file.
@@ -189,6 +189,7 @@ main() {
   run_collector
   progress "$SCANNER_NAME $VERSION — $([[ -n "$C" ]] && m mode_full || m mode_partial)"
   detect_ssh_ports
+  ask_shares   # before anything touches a network share that may not answer (lib/core.sh)
   section_system; section_updates; section_software; section_services; section_network; section_ssh
   section_accounts; section_fail2ban; section_docker; section_web; section_databases; section_projects; section_cron
   section_hardening

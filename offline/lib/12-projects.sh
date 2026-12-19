@@ -135,7 +135,7 @@ for n, v, t in sorted(set(allp)): print("A|%s|%s|%s" % (n, v, t))
 section_projects() {
   h2 "$(m s_projects)"
   local k
-  for k in $SEARCH_DIRS; do [[ -d "$k" ]] && ROOTS+=("$k"); done
+  for k in $SEARCH_DIRS; do share_skip "$k" in && continue; [[ -d "$k" ]] && ROOTS+=("$k"); done   # see lib/core.sh
   ((${#ROOTS[@]})) || { out "$(m no_dirs "$SEARCH_DIRS")"; return; }
   out "$(m dirs_searched "${ROOTS[*]}")"
   [[ -n "$C" ]] || out "_$(m note_dirs_nosudo)_"
@@ -219,12 +219,14 @@ section_projects() {
   fi
 
   h3 "$(m h3_keys)"
-  local places=("${ROOTS[@]}") s keys=()
-  for s in /etc/nginx/ssl /etc/ssl/private /etc/letsencrypt/archive; do [[ -d "$s" ]] && places+=("$s"); done
+  local places=("${ROOTS[@]}") s keys=() sshd=()
+  for s in /etc/nginx/ssl /etc/ssl/private /etc/letsencrypt/archive; do share_skip "$s" in || { [[ -d "$s" ]] && places+=("$s"); }; done
+  share_skip /root || sshd+=(/root/.ssh)
+  if ! share_skip /home; then for s in /home/*; do share_skip "$s" || sshd+=("$s/.ssh"); done; fi   # /home/*: names only
   mapfile -t keys < <( { {
-    find "${places[@]}" -xdev -maxdepth 6 "${prune[@]}" -type f \( -name '*.key' -o -name '*.p12' -o -name '*.pfx' -o -name '*.jks' \
+    ((${#places[@]})) && find "${places[@]}" -xdev -maxdepth 6 "${prune[@]}" -type f \( -name '*.key' -o -name '*.p12' -o -name '*.pfx' -o -name '*.jks' \
       -o -name 'id_rsa' -o -name 'id_dsa' -o -name 'id_ecdsa' -o -name 'id_ed25519' -o -name 'id_*_sk' -o -name '*privkey*.pem' -o -name '*private*.pem' \) -print0 2>/dev/null
-    for s in /root/.ssh /home/*/.ssh; do
+    for s in "${sshd[@]}"; do
       [[ -d "$s" ]] && find "$s" -maxdepth 1 -type f ! -name '*.pub' ! -name 'known_hosts*' ! -name 'authorized_keys*' \
         ! -name config ! -name environment ! -name rc -print0 2>/dev/null
     done
