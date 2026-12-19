@@ -255,6 +255,32 @@ assert_not_contains "no finding about it"       "$findings" $'\tCertificate '
 assert_contains "days unknown, used by nginx"   "$(row_of /etc/ssl/junk.pem)" "| ? | — | nginx |"
 rm -rf "$C"
 
+echo "-- certificate without a CN (Let's Encrypt tlsserver, shortlived): named by its first DNS name"
+mknocn() {   # mknocn FILE [SAN] — certificate without a CN, valid 45 days; no SAN given: no names at all
+  local ext=() s; [[ -n "${2:-}" ]] && ext=(-addext "subjectAltName=$2")
+  for s in / /O=Example; do   # an empty subject, or one without a CN where openssl wants something
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout /dev/null -subj "$s" \
+      "${ext[@]}" -days 45 -out "$1" 2>/dev/null && return
+  done
+  bad "certificates: openssl could not make a certificate without a CN"
+}
+C="$(new_collected)"; mkdir "$C/certs"; L=/etc/letsencrypt/live/app.example.com; T0=$(date +%s)
+mknocn "$C/certs/1.pem" "IP:192.0.2.1,DNS:app.example.com,DNS:*.example.com"; mknocn "$C/certs/2.pem"
+printf '%s\n' "1|$L/fullchain.pem" "2|/etc/ssl/noname.pem" > "$C/certs/index.txt"
+printf '%s\n' '# configuration file /etc/nginx/sites-enabled/app:' "ssl_certificate $L/fullchain.pem;" \
+  'ssl_certificate /etc/ssl/noname.pem;' > "$C/nginx.txt"
+NOW=$(( T0 + 40 * 86400 ))
+: > "$DOMAINS"; cd "$C" || exit; : > x.example.com   # a file the wildcard name would match: it must stay a name
+web; cd - >/dev/null || exit
+assert_contains "first DNS name in SAN (not the IP)" "$findings" $'CRIT\tCertificate app.example.com expires in '
+assert_contains "no names at all: the file"     "$findings" $'CRIT\tCertificate /etc/ssl/noname.pem expires in '
+assert_not_contains "never a finding without a name" "$findings" "Certificate  "
+assert_contains "the table: no CN, then SAN"    "$(row_of "$L/fullchain.pem")" \
+  "| — / IP Address:192.0.2.1, app.example.com, *.example.com |"
+assert_eq "wildcard kept for masking, not matched against files" "$(grep -F 'example.com' "$DOMAINS" | sort | paste -sd' ')" \
+  "*.example.com app.example.com"
+rm -rf "$C"; NOW=$(( T0 + 100 * 86400 ))
+
 echo "-- certificate named in a fake Apache configuration: read under SYSROOT, shown with its real path"
 SYSROOT="$(mktemp -d)"; C=""
 has() { case "$1" in apache2) return 0 ;; nginx|httpd) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }

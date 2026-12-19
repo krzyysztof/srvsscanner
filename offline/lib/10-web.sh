@@ -98,7 +98,7 @@ section_web() {
   # Encrypt issues 64-day certificates from 2027, 45-day ones from 2028. WARN under a third, CRIT under a sixth —
   # at most CERT_WARN_DAYS / CERT_CRIT_DAYS, which is all there is for 90 days of validity or more.
   local -A shown by pem
-  local keys=() k f show u n=0 cn san iss beg end days key life warn crit
+  local keys=() k f show u n=0 cn san name iss beg end days key life warn crit
   while IFS='|' read -r f show; do
     u="$(awk -F'|' -v p="$show" '$2 == p { print $1 }' "$TMPD/certs.txt")"
     k=""; [[ -r "$f" ]] && k="$(openssl x509 -in "$f" -noout -fingerprint -sha256 2>/dev/null)"
@@ -119,8 +119,12 @@ section_web() {
     end="$(openssl x509 -in "$f" -noout -enddate 2>/dev/null | cut -d= -f2)"
     key="$(openssl x509 -in "$f" -noout -text 2>/dev/null | sed -nE 's/^[[:space:]]*Public Key Algorithm: //p; s/^[[:space:]]*Public-Key: \((.*)\)/\1/p' | paste -sd' ')"
     days=""; [[ -n "$end" ]] && days="$(days_until "$end")"   # not a certificate: no dates (date -d "" is today)
-    printf '%s\n' "$cn" ${san//,/ } >> "$DOMAINS"
-    row "${shown[$k]}" "$cn${san:+ / $san}" "$iss" "$end" "${days:-?}" "$key" "$u"
+    { echo "$cn"; tr ',' '\n' <<<"$san" | sed 's/^ *//'; } >> "$DOMAINS"   # quoted: *.example.com is a name, not a glob
+    row "${shown[$k]}" "${cn:-${san:+—}}${san:+ / $san}" "$iss" "$end" "${days:-?}" "$key" "$u"
+    # Named in findings by its CN, else (Let's Encrypt's tlsserver and shortlived certificates have none) by the first
+    # DNS name in SAN, else by its file.
+    name="${cn:-$(awk -F', ' '{ for (i = 1; i <= NF; i++) if ($i !~ /:/) { print $i; exit } }' <<<"$san")}"
+    name="${name:-${shown[$k]%%, *}}"
     [[ -n "$days" ]] || continue
     warn=$CERT_WARN_DAYS; crit=$CERT_CRIT_DAYS
     if [[ -n "$beg" ]] && beg="$(date -d "$beg" +%s 2>/dev/null)" && life="$(date -d "$end" +%s 2>/dev/null)"; then
@@ -130,12 +134,12 @@ section_web() {
       (( crit > 0 )) || crit=1   # days is 0 from a day before the end until a day after it
     fi
     if [[ -n "$u" ]]; then   # used, or unknown
-      if (( days < 0 )); then finding CRIT f_cert_expired "$cn" "$end"
-      elif (( days < crit )); then finding CRIT f_cert_soon "$cn" "$days"
-      elif (( days < warn )); then finding WARN f_cert_soon "$cn" "$days"
-      else finding OK f_cert_ok "$cn" "$days"; fi
-    elif (( days < 0 )); then finding WARN f_cert_unused_expired "$cn" "$end"
-    elif (( days < warn )); then finding WARN f_cert_unused_soon "$cn" "$days"
-    else finding OK f_cert_ok "$cn" "$days"; fi
+      if (( days < 0 )); then finding CRIT f_cert_expired "$name" "$end"
+      elif (( days < crit )); then finding CRIT f_cert_soon "$name" "$days"
+      elif (( days < warn )); then finding WARN f_cert_soon "$name" "$days"
+      else finding OK f_cert_ok "$name" "$days"; fi
+    elif (( days < 0 )); then finding WARN f_cert_unused_expired "$name" "$end"
+    elif (( days < warn )); then finding WARN f_cert_unused_soon "$name" "$days"
+    else finding OK f_cert_ok "$name" "$days"; fi
   done
 }
