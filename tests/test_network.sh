@@ -31,7 +31,7 @@ assert_contains "database on 0.0.0.0, ufw blocks it → WARN" "$findings" $'WARN
 assert_eq       "same port v4+v6 reported once"      "$(grep -c 'PostgreSQL (5432' <<<"$findings")" 1
 assert_contains "Docker API over TCP → CRIT"         "$findings" $'CRIT\tDocker API over TCP (0.0.0.0:2375)'
 assert_contains "public container port → WARN"      "$findings" $'WARN\tContainer port 8080/tcp is public'
-assert_contains "unexpected public port → WARN"     "$findings" $'WARN\tPort 3000/tcp (node) listens on all interfaces'
+assert_contains "unexpected port, ufw blocks it → INFO" "$findings" $'INFO\tPort 3000/tcp (node) listens on all interfaces, but ufw blocks it'
 assert_contains "public UDP → INFO"                  "$findings" $'INFO\tPort 5353/udp (avahi-daemon)'
 assert_not_contains "DHCP client (68/udp) ignored"   "$findings" "68/udp"
 assert_not_contains "SSH/80/443 are expected"        "$findings" "Port 22/tcp"
@@ -99,7 +99,7 @@ printf 'Status: active\nDefault: deny (incoming), allow (outgoing)\n' > "$C/ufw.
 run
 assert_contains "database on a public IP, ufw blocks it → WARN" "$findings" $'WARN\tPostgreSQL (5432/tcp) listens on a public address, but ufw blocks it'
 assert_contains "public IPv6, ufw blocks it → WARN"  "$findings" $'WARN\tElasticsearch (9200/tcp) listens on a public address, but ufw blocks it'
-assert_contains "other port on a public IP → WARN"   "$findings" $'WARN\tPort 3000/tcp (node) listens on a public address'
+assert_contains "other port on a public IP, blocked → INFO" "$findings" $'INFO\tPort 3000/tcp (node) listens on a public address, but ufw blocks it'
 assert_contains "UDP on a public IP → INFO"          "$findings" $'INFO\tPort 1194/udp (openvpn) on a public address'
 assert_not_contains "private network is fine"        "$findings" "3306"
 assert_not_contains "Tailscale range is fine"        "$findings" "8080"
@@ -109,13 +109,13 @@ assert_contains "scope: multicast group"             "$body" '| udp | \[ff02::c\
 assert_contains "scope: public address"              "$body" "| tcp | 203.0.113.5 | 5432 | postgres | public address |"
 assert_contains "scope: private network"             "$body" "| tcp | 10.0.0.5 | 3306 | mysqld | private network |"
 assert_not_contains "dockerd metrics: no CRIT"       "$findings" "9323"
-assert_contains "Swarm port: like any open port"     "$findings" $'WARN\tPort 2377/tcp (dockerd) listens on all interfaces'
+assert_contains "Swarm port: like any open port"     "$findings" $'INFO\tPort 2377/tcp (dockerd) listens on all interfaces, but ufw blocks it'
 assert_not_contains "Swarm port is not the API"      "$findings" "Docker API over TCP (*:2377)"
 assert_contains "configured API port → CRIT"         "$findings" $'CRIT\tDocker API over TCP (0.0.0.0:4243)'
 assert_not_contains "::ffff:127.0.0.1 is localhost"  "$findings" "8983"
 assert_contains "scope: ::ffff:127.0.0.1"            "$body" '| tcp | \[::ffff:127.0.0.1\] | 8983 | java | localhost |'
 assert_not_contains "::ffff:10.x is private"         "$findings" "8984"
-assert_contains "::ffff: public address → WARN"      "$findings" $'WARN\tPort 8985/tcp (java) listens on a public address'
+assert_contains "::ffff: public address → like any"  "$findings" $'INFO\tPort 8985/tcp (java) listens on a public address, but ufw blocks it'
 rm -rf "$C"
 
 echo "-- scenario: databases behind ufw (rules as ufw status verbose prints them)"
@@ -130,6 +130,11 @@ tcp LISTEN 0 4096 0.0.0.0:9200 0.0.0.0:* users:(("java",pid=8,fd=6))
 tcp LISTEN 0 4096 0.0.0.0:11211 0.0.0.0:* users:(("docker-proxy",pid=9,fd=4))
 tcp LISTEN 0 4096 203.0.113.5:8086 0.0.0.0:* users:(("influxd",pid=10,fd=4))
 tcp LISTEN 0 4096 *:33060 *:* users:(("mysqld",pid=11,fd=30))
+tcp LISTEN 0 511 0.0.0.0:3000 0.0.0.0:* users:(("node",pid=12,fd=20))
+tcp LISTEN 0 511 0.0.0.0:8443 0.0.0.0:* users:(("caddy",pid=13,fd=7))
+tcp LISTEN 0 511 [::]:8081 [::]:* users:(("node",pid=14,fd=21))
+tcp LISTEN 0 511 203.0.113.5:9443 0.0.0.0:* users:(("node",pid=15,fd=22))
+tcp LISTEN 0 511 0.0.0.0:8090 0.0.0.0:* users:(("docker-proxy",pid=16,fd=4))
 EOF
 cat > "$C/ufw.txt" <<'EOF'
 Status: active
@@ -151,6 +156,9 @@ To                         Action      From
 22/tcp (OpenSSH (v6))      ALLOW IN    Anywhere (v6)
 3306/tcp (v6)              ALLOW IN    fd00::/8
 3306/tcp (v6)              ALLOW IN    10.0.0.0/8
+8443/tcp                   ALLOW IN    203.0.113.0/24             # office
+8081/tcp                   ALLOW IN    Anywhere
+8081/tcp (v6)              ALLOW IN    Anywhere (v6)
 EOF
 run
 assert_contains "no ALLOW for it → WARN, bind locally" "$findings" $'WARN\tPostgreSQL (5432/tcp) listens on all interfaces, but ufw blocks it — better 127.0.0.1 only'
@@ -162,12 +170,22 @@ assert_contains "a UDP rule does not open TCP"       "$findings" $'WARN\tElastic
 assert_contains "Docker publishes around ufw → CRIT" "$findings" $'CRIT\tMemcached (11211/tcp) listens on all interfaces'
 assert_contains "outgoing rules do not count"        "$findings" $'WARN\tInfluxDB (8086/tcp) listens on a public address, but ufw blocks it'
 assert_contains "MySQL X Protocol is a database port" "$findings" $'WARN\tMySQL X Protocol (33060/tcp) listens on all interfaces, but ufw blocks it'
+assert_contains "other port, ufw blocks it → INFO"   "$findings" $'INFO\tPort 3000/tcp (node) listens on all interfaces, but ufw blocks it'
+assert_contains "other port, open to some → INFO"    "$findings" $'INFO\tPort 8443/tcp (caddy) listens on all interfaces, ufw lets in only 203.0.113.0/24'
+assert_contains "other port, open to all → WARN"     "$findings" $'WARN\tPort 8081/tcp (node) listens on all interfaces'
+assert_not_contains "... with no ufw note"           "$findings" "8081/tcp (node) listens on all interfaces,"
+assert_contains "public address, blocked → INFO"     "$findings" $'INFO\tPort 9443/tcp (node) listens on a public address, but ufw blocks it'
+assert_contains "container port: Docker bypasses ufw" "$findings" $'WARN\tContainer port 8090/tcp is public'
 sed -i 's/^Default: deny (incoming)/Default: allow (incoming)/' "$C/ufw.txt"; run
 assert_contains "ufw lets everything in → CRIT"      "$findings" $'CRIT\tPostgreSQL (5432/tcp) listens on all interfaces'
+assert_contains "... and WARN for other ports"       "$findings" $'WARN\tPort 3000/tcp (node) listens on all interfaces'
+assert_not_contains "... no INFO for them"           "$findings" $'INFO\tPort 3000'
 printf 'Status: active\nDefault: deny (incoming)\n\nTo Action From\nOpenSSH ALLOW Anywhere\n' > "$C/ufw.txt"; run
 assert_contains "a rule it cannot read → CRIT"       "$findings" $'CRIT\tPostgreSQL (5432/tcp) listens on all interfaces'
 printf 'Status: inactive\n' > "$C/ufw.txt"; run
 assert_contains "ufw off → CRIT"                     "$findings" $'CRIT\tPostgreSQL (5432/tcp) listens on all interfaces'
+assert_contains "ufw off → other ports WARN"         "$findings" $'WARN\tPort 3000/tcp (node) listens on all interfaces'
+assert_not_contains "... no INFO for them"           "$findings" $'INFO\tPort 3000'
 rm -rf "$C"
 
 echo "-- scenario: no firewall"
@@ -277,7 +295,7 @@ rm -rf "$F"
 echo "-- scenario: a local account names its process with | and terminal control characters"
 C="$(new_collected)"
 printf 'tcp LISTEN 0 4096 0.0.0.0:4444 0.0.0.0:* users:(("x|y\e[7m\xc2\x9b",pid=1,fd=3))\n' > "$C/ss.txt"
-printf 'Status: active\nDefault: deny (incoming), allow (outgoing)\n' > "$C/ufw.txt"
+printf 'Status: inactive\n' > "$C/ufw.txt"
 run
 assert_contains "| in the name: port still reported" "$findings" $'WARN\tPort 4444/tcp (x?y'
 assert_contains "| in the name: columns intact"      "$body" "| 4444 | x?y"
@@ -299,6 +317,7 @@ run
 assert_contains "partial-report note"                "$body" "Without sudo, other accounts' processes are not visible."
 assert_not_contains "no nftables row without root"   "$body" "nftables (lines)"
 assert_not_contains "no claim about rules it cannot see" "$findings" "No firewall"
+assert_eq "no root data: ufw rules unknown, open ports stay WARN" "$(ufw_access 3000)" ""
 grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf \
   || assert_contains "... it says so"                "$body" "_Skipped: nftables/iptables rules (needs sudo)._"
 
