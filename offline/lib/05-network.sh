@@ -117,15 +117,21 @@ section_network() {
         seen[$proto/$port]=1; finding CRIT f_docker_tcp "$addr:$port"
       elif [[ "$scope" == all || "$scope" == public ]] && [[ "$proto" == tcp ]] && ! expected_port "$port"; then
         seen[$proto/$port]=1
+        acc=""; [[ "$proc" == docker-proxy ]] || acc="$(ufw_access "$port")"   # Docker publishes around ufw
         if svc="$(risky_port "$port")"; then
-          acc=""; [[ "$proc" == docker-proxy ]] || acc="$(ufw_access "$port")"   # Docker publishes around ufw
           case "$acc" in
             blocked) finding WARN "f_risky_ufw$sfx" "$svc" "$port" ;;
             from\|*) finding WARN "f_risky_from$sfx" "$svc" "$port" "${acc#from|}" ;;
             *)       finding CRIT "f_risky_port$sfx" "$svc" "$port" ;;
           esac
         elif [[ "$proc" == docker-proxy ]]; then finding WARN f_container_port "$port"
-        else finding WARN "f_open_port$sfx" "$port" "${proc:-?}"; fi
+        else
+          case "$acc" in   # another port: only a note when ufw keeps it closed, or open to some addresses only
+            blocked) finding INFO "f_open_port_ufw$sfx" "$port" "${proc:-?}" ;;
+            from\|*) finding INFO "f_open_port_from$sfx" "$port" "${proc:-?}" "${acc#from|}" ;;
+            *)       finding WARN "f_open_port$sfx" "$port" "${proc:-?}" ;;
+          esac
+        fi
       elif [[ "$scope" == all || "$scope" == public ]] && [[ "$proto" == udp && "$port" != 68 && "$port" != 546 ]]; then
         seen[$proto/$port]=1; finding INFO "f_open_udp$sfx" "$port" "${proc:-?}"
       fi
