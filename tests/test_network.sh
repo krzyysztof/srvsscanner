@@ -129,6 +129,7 @@ tcp LISTEN 0 4096 0.0.0.0:5984 0.0.0.0:* users:(("beam.smp",pid=7,fd=6))
 tcp LISTEN 0 4096 0.0.0.0:9200 0.0.0.0:* users:(("java",pid=8,fd=6))
 tcp LISTEN 0 4096 0.0.0.0:11211 0.0.0.0:* users:(("docker-proxy",pid=9,fd=4))
 tcp LISTEN 0 4096 203.0.113.5:8086 0.0.0.0:* users:(("influxd",pid=10,fd=4))
+tcp LISTEN 0 4096 *:33060 *:* users:(("mysqld",pid=11,fd=30))
 EOF
 cat > "$C/ufw.txt" <<'EOF'
 Status: active
@@ -160,6 +161,7 @@ assert_contains "a list, LIMIT, app name → CRIT"     "$findings" $'CRIT\tCouch
 assert_contains "a UDP rule does not open TCP"       "$findings" $'WARN\tElasticsearch (9200/tcp) listens on all interfaces, but ufw blocks it'
 assert_contains "Docker publishes around ufw → CRIT" "$findings" $'CRIT\tMemcached (11211/tcp) listens on all interfaces'
 assert_contains "outgoing rules do not count"        "$findings" $'WARN\tInfluxDB (8086/tcp) listens on a public address, but ufw blocks it'
+assert_contains "MySQL X Protocol is a database port" "$findings" $'WARN\tMySQL X Protocol (33060/tcp) listens on all interfaces, but ufw blocks it'
 sed -i 's/^Default: deny (incoming)/Default: allow (incoming)/' "$C/ufw.txt"; run
 assert_contains "ufw lets everything in → CRIT"      "$findings" $'CRIT\tPostgreSQL (5432/tcp) listens on all interfaces'
 printf 'Status: active\nDefault: deny (incoming)\n\nTo Action From\nOpenSSH ALLOW Anywhere\n' > "$C/ufw.txt"; run

@@ -284,7 +284,7 @@ MY_V="mariadb 10.11"
 my_run $'[mysqld]\nbind-address = 127.0.0.1\n[galera]\nbind-address = 0.0.0.0'
 assert_contains "MariaDB reads [galera]"         "$findings" "$BIND0"
 MY_V="mysql 8.0"
-my_run $'[mysqld]\nbind-address = 127.0.0.1\n[galera]\nbind-address = 0.0.0.0'
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nmysqlx-bind-address = 127.0.0.1\n[galera]\nbind-address = 0.0.0.0'
 assert_eq "MySQL does not"                       "$findings" ""
 my_run $'[mysqld]\nbind-address = 127.0.0.1\n[mysqld-8.0]\nlocal-infile = ON\n[mysqld-5.7]\nskip-grant-tables'
 assert_contains "[mysqld-8.0] counts on MySQL 8.0" "$findings" "$INFILE"
@@ -309,6 +309,43 @@ if (( EUID )); then   # root reads everything
   assert_contains "a file this account cannot read is noted" "$(cat "$SKIPPED")" "MySQL configuration (needs sudo)"
 fi
 rm -rf "$SYSROOT"; MYSQLD=no
+
+echo "-- MariaDB: local_infile is on unless the files turn it off"
+MY_V="mariadb 10.11"
+my_run $'[mysqld]\nbind-address = 127.0.0.1'
+assert_contains "not set → WARN"                 "$findings" $'WARN\tMariaDB: local_infile is on by default — allows reading client files; local_infile=0 in [mysqld]'
+assert_contains "... and the table says so"      "$body" "| local-infile | ON (default) |"
+assert_not_contains "... once"                   "$findings" "$INFILE"
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nlocal-infile = 0'
+assert_eq "turned off → nothing"                 "$findings" ""
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nlocal-infile = 1'
+assert_eq "turned on → the usual WARN"           "$findings" "$INFILE"
+assert_not_contains "MariaDB: no X Protocol rows" "$body" "mysqlx"
+MY_V="mysql 8.0"
+my_run $'[mysqld]\nbind-address = 127.0.0.1'
+assert_not_contains "MySQL 8: local_infile off by default" "$findings" "local_infile"
+
+echo "-- MySQL 8: the X Protocol (mysqlx, port 33060) listens on all interfaces unless told otherwise"
+XNOBIND=$'WARN\tMySQL X Protocol (mysqlx): no mysqlx-bind-address — listens on all interfaces by default'
+assert_eq "not set → WARN"                       "$findings" "$XNOBIND"
+assert_contains "... rows with the defaults"     "$body" $'| mysqlx | ON (default) |\n| mysqlx-bind-address | * (default) |'
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nmysqlx_bind_address = 0.0.0.0'
+assert_eq "all interfaces → WARN"                "$findings" $'WARN\tMySQL X Protocol (mysqlx) listens on all interfaces (mysqlx-bind-address 0.0.0.0)'
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nloose-mysqlx-bind-address = 127.0.0.1'
+assert_eq "local (loose-) → nothing"             "$findings" ""
+for off in skip-mysqlx 'mysqlx = 0' 'mysqlx=OFF' disable-mysqlx skip-networking; do
+  my_run $'[mysqld]\nbind-address = 0.0.0.0\n'"$off"
+  assert_not_contains "$off → X Protocol not listening" "$findings" "X Protocol"
+done
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nmysqlx = FORCE_PLUS_PERMANENT'
+assert_eq "FORCE_PLUS_PERMANENT is on"           "$findings" "$XNOBIND"
+assert_contains "... shown as on"                "$body" "| mysqlx | ON |"
+MY_V="mysql 5.7"
+my_run $'[mysqld]\nbind-address = 127.0.0.1'
+assert_eq "MySQL 5.7: no X Protocol by default"  "$findings" ""
+MY_V=""
+my_run $'[mysqld]\nbind-address = 127.0.0.1'
+assert_eq "unknown server: no guess"             "$findings" ""
 
 echo "-- collect-root.sh: trust rules for network connections in pg_hba.conf"
 HBA_TRUST="$(sed -nE "s/^HBA_TRUST='(.*)'$/\1/p" "$ROOT/offline/collect-root.sh")"

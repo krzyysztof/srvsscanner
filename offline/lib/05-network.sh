@@ -19,7 +19,7 @@ risky_port() {
   case "$1" in
     3306) echo "MySQL/MariaDB" ;; 5432) echo "PostgreSQL" ;; 6379) echo "Redis" ;; 11211) echo "Memcached" ;;
     27017) echo "MongoDB" ;; 9200|9300) echo "Elasticsearch" ;; 5984) echo "CouchDB" ;; 8086) echo "InfluxDB" ;;
-    2379) echo "etcd" ;; 11434) echo "Ollama" ;; 9000) echo "PHP-FPM/MinIO" ;; *) return 1 ;;
+    2379) echo "etcd" ;; 11434) echo "Ollama" ;; 9000) echo "PHP-FPM/MinIO" ;; 33060) echo "MySQL X Protocol" ;; *) return 1 ;;
   esac
 }
 

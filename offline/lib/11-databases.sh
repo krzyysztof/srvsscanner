@@ -102,9 +102,11 @@ my_ver() {
 # my_cat's output → "F/U<TAB>path" per file read / not readable, then "key<TAB>value" for the keys shown. Only the
 # server's [groups] count: [mysqld], [server], [mysqld-X.Y]; on MariaDB also [mariadb(d)], [mariadb(d)-X.Y],
 # [client-server] and [galera] (X.Y = its own version). Like the server: "#" outside quotes starts a comment, "-" = "_",
-# a boolean with no value is ON, the skip-/disable-/enable-/loose-/maximum- prefixes, an option before any [group]
-# makes it stop reading that file. Other keys (and the passwords of [client]) never leave this program.
-MY_OPTS='BEGIN { split(ver, V, " "); nk = split("bind-address skip-networking local-infile skip-grant-tables require-secure-transport port", KL, " "); for (i = 1; i <= nk; i++) K[KL[i]] = 1; B["skip-networking"] = B["local-infile"] = B["skip-grant-tables"] = B["require-secure-transport"] = 1 }
+# a boolean with no value is ON (FORCE and FORCE_PLUS_PERMANENT, as plugins such as mysqlx take, are ON too), the
+# skip-/disable-/enable-/loose-/maximum- prefixes, an option before any [group] makes it stop reading that file.
+# Other keys (and the passwords of [client]) never leave this program.
+MY_KEYS="bind-address skip-networking local-infile skip-grant-tables require-secure-transport port mysqlx mysqlx-bind-address"
+MY_OPTS='BEGIN { split(ver, V, " "); nk = split(keys, KL, " "); for (i = 1; i <= nk; i++) K[KL[i]] = 1; B["skip-networking"] = B["local-infile"] = B["skip-grant-tables"] = B["require-secure-transport"] = B["mysqlx"] = 1 }
 function srv(g,   n, x) { n = g; x = ""; if (match(g, /-[0-9]+\.[0-9]+$/)) { n = substr(g, 1, RSTART - 1); x = substr(g, RSTART + 1) } if (x != "" && V[2] != "" && x != V[2]) return 0; if (n == "mysqld" || (x == "" && n == "server")) return 1; if (V[1] == "mysql") return 0; return n == "mariadb" || n == "mariadbd" || (x == "" && (n == "client-server" || n == "galera")) }
 function nocomment(s,   i, c, q, e) { q = ""; e = 0; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if ((c == "\"" || c == "\047") && !e) { if (q == "") q = c; else if (q == c) q = "" } if (q == "" && c == "#") return substr(s, 1, i - 1); e = (q != "" && c == "\\" && !e) } return s }
 index($0, "\fB") == 1 { G[++d] = g; g = "\n"; if (!bad) print "F\t" substr($0, 3); next }
@@ -122,7 +124,7 @@ g == "\n" { bad = d; next }
   k = tolower(k); gsub(/_/, "-", k); p = ""
   while (!(k in K) && match(k, /^(skip|disable|enable|maximum|loose)-/)) { p = substr(k, 1, RLENGTH - 1); k = substr(k, RLENGTH + 1) }
   if (!(k in K) || p == "maximum") next
-  if (k in B) { if (p == "skip" || p == "disable") v = (hv && v == "0") ? "ON" : "OFF"; else if (p == "enable") v = (hv && v == "0") ? "OFF" : "ON"; else if (!hv) v = "ON"; else v = (tolower(v) ~ /^(1|on|true)$/) ? "ON" : "OFF" }
+  if (k in B) { if (p == "skip" || p == "disable") v = (hv && v == "0") ? "ON" : "OFF"; else if (p == "enable") v = (hv && v == "0") ? "OFF" : "ON"; else if (!hv) v = "ON"; else v = (tolower(v) ~ /^(1|on|true|force|force_plus_permanent)$/) ? "ON" : "OFF" }
   else if (!hv || p != "" && p != "loose") next
   O[k] = v }
 END { for (i = 1; i <= nk; i++) if (KL[i] in O) print KL[i] "\t" O[KL[i]] }'
@@ -159,21 +161,34 @@ section_databases() {
     [[ "${bad:-0}" -gt 0 ]] && finding CRIT f_pg_trust "$hba" "$bad"
   done
 
-  local -A myo=(); local mr=() mu=0
+  local -A myo=(); local mr=() mu=0 myv x=0
   if has mysqld || has mariadbd; then
+    myv="$(my_ver)"
+    [[ "$myv" =~ ^mysql\ ([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 8 )) && x=1   # X Protocol: on by default from MySQL 8
     while IFS=$'\t' read -r k v; do
       case "$k" in F) mr+=("$v") ;; U) mu=1 ;; *) myo[$k]="$v" ;; esac
-    done < <(for f in /etc/my.cnf /etc/mysql/my.cnf; do my_cat "$SYSROOT$f"; done | awk -v ver="$(my_ver)" "$MY_OPTS")
+    done < <(for f in /etc/my.cnf /etc/mysql/my.cnf; do my_cat "$SYSROOT$f"; done | awk -v ver="$myv" -v keys="$MY_KEYS" "$MY_OPTS")
     if (( ${#mr[@]} || mu )); then
       v="${mr[*]}"; found=1; out ""; out "**MySQL/MariaDB**${v:+ (\`$v\`)}"; out ""
       if ((${#mr[@]})); then
         header "$(m h_setting)" "$(m h_value)"
-        for k in bind-address skip-networking local-infile skip-grant-tables require-secure-transport port; do row "$k" "${myo[$k]:-}"; done
+        for k in bind-address skip-networking local-infile skip-grant-tables require-secure-transport port; do
+          v="${myo[$k]:-}"; [[ -z "$v" && "$k" == local-infile && "$myv" == mariadb* ]] && v="$(m default_val ON)"
+          row "$k" "$v"
+        done
+        (( x )) && { row mysqlx "${myo[mysqlx]:-$(m default_val ON)}"; row mysqlx-bind-address "${myo[mysqlx-bind-address]:-$(m default_val '*')}"; }
         v="${myo[bind-address]:-}"
-        if [[ "${myo[skip-networking]:-}" == ON ]]; then :   # no TCP at all
-        elif [[ -z "$v" ]]; then finding WARN f_my_nobind
-        elif any_addr "$v"; then finding WARN f_my_bind "$v"; fi
+        if [[ "${myo[skip-networking]:-}" == ON ]]; then :   # no TCP at all, X Protocol neither
+        else
+          if [[ -z "$v" ]]; then finding WARN f_my_nobind
+          elif any_addr "$v"; then finding WARN f_my_bind "$v"; fi
+          v="${myo[mysqlx-bind-address]:-}"
+          if (( ! x )) || [[ "${myo[mysqlx]:-}" == OFF ]]; then :
+          elif [[ -z "$v" ]]; then finding WARN f_my_x_nobind
+          elif any_addr "$v"; then finding WARN f_my_x_bind "$v"; fi
+        fi
         [[ "${myo[local-infile]:-}" == ON ]] && finding WARN f_my_infile
+        [[ -z "${myo[local-infile]:-}" && "$myv" == mariadb* ]] && finding WARN f_my_infile_maria   # MariaDB: ON by default
         [[ "${myo[skip-grant-tables]:-}" == ON ]] && finding CRIT f_my_skipgrant
       fi
       (( mu )) && skipped sk_cfg_sudo MySQL
