@@ -27,7 +27,7 @@ EOF
 printf 'Status: active\nLogging: on (low)\nDefault: deny (incoming), allow (outgoing), disabled (routed)\n\nTo Action From\n22/tcp ALLOW IN Anywhere\n' > "$C/ufw.txt"
 echo 120 > "$C/nft_lines.txt"; echo 60 > "$C/ipt_rules.txt"
 run
-assert_contains "database on 0.0.0.0 → CRIT"        "$findings" $'CRIT\tPostgreSQL (5432/tcp) listens on all interfaces'
+assert_contains "database on 0.0.0.0, ufw blocks it → WARN" "$findings" $'WARN\tPostgreSQL (5432/tcp) listens on all interfaces, but ufw blocks it'
 assert_eq       "same port v4+v6 reported once"      "$(grep -c 'PostgreSQL (5432' <<<"$findings")" 1
 assert_contains "Docker API over TCP → CRIT"         "$findings" $'CRIT\tDocker API over TCP (0.0.0.0:2375)'
 assert_contains "public container port → WARN"      "$findings" $'WARN\tContainer port 8080/tcp is public'
@@ -97,8 +97,8 @@ tcp LISTEN 0 4096 [::ffff:203.0.113.6]:8985 *:* users:(("java",pid=11,fd=7))
 EOF
 printf 'Status: active\nDefault: deny (incoming), allow (outgoing)\n' > "$C/ufw.txt"
 run
-assert_contains "database on a public IP → CRIT"     "$findings" $'CRIT\tPostgreSQL (5432/tcp) listens on a public address'
-assert_contains "public IPv6 → CRIT"                  "$findings" $'CRIT\tElasticsearch (9200/tcp) listens on a public address'
+assert_contains "database on a public IP, ufw blocks it → WARN" "$findings" $'WARN\tPostgreSQL (5432/tcp) listens on a public address, but ufw blocks it'
+assert_contains "public IPv6, ufw blocks it → WARN"  "$findings" $'WARN\tElasticsearch (9200/tcp) listens on a public address, but ufw blocks it'
 assert_contains "other port on a public IP → WARN"   "$findings" $'WARN\tPort 3000/tcp (node) listens on a public address'
 assert_contains "UDP on a public IP → INFO"          "$findings" $'INFO\tPort 1194/udp (openvpn) on a public address'
 assert_not_contains "private network is fine"        "$findings" "3306"
@@ -118,18 +118,69 @@ assert_not_contains "::ffff:10.x is private"         "$findings" "8984"
 assert_contains "::ffff: public address → WARN"      "$findings" $'WARN\tPort 8985/tcp (java) listens on a public address'
 rm -rf "$C"
 
+echo "-- scenario: databases behind ufw (rules as ufw status verbose prints them)"
+C="$(new_collected)"
+cat > "$C/ss.txt" <<'EOF'
+tcp LISTEN 0 4096 0.0.0.0:5432 0.0.0.0:* users:(("postgres",pid=3,fd=5))
+tcp LISTEN 0 4096 0.0.0.0:3306 0.0.0.0:* users:(("mysqld",pid=4,fd=5))
+tcp LISTEN 0 4096 0.0.0.0:6379 0.0.0.0:* users:(("redis-server",pid=5,fd=6))
+tcp LISTEN 0 4096 0.0.0.0:27017 0.0.0.0:* users:(("mongod",pid=6,fd=6))
+tcp LISTEN 0 4096 0.0.0.0:5984 0.0.0.0:* users:(("beam.smp",pid=7,fd=6))
+tcp LISTEN 0 4096 0.0.0.0:9200 0.0.0.0:* users:(("java",pid=8,fd=6))
+tcp LISTEN 0 4096 0.0.0.0:11211 0.0.0.0:* users:(("docker-proxy",pid=9,fd=4))
+tcp LISTEN 0 4096 203.0.113.5:8086 0.0.0.0:* users:(("influxd",pid=10,fd=4))
+EOF
+cat > "$C/ufw.txt" <<'EOF'
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+22/tcp (OpenSSH)           ALLOW IN    Anywhere
+3306/tcp                   ALLOW IN    10.0.0.0/8
+3306/tcp                   ALLOW IN    192.168.1.20               # backup
+6379 on eth1               ALLOW IN    Anywhere
+27000:27100/tcp            ALLOW IN    Anywhere
+80,5984/tcp (CouchDB)      LIMIT IN    Anywhere
+9000:9300/udp              ALLOW IN    Anywhere
+5432/tcp                   DENY IN     Anywhere
+8086/tcp                   ALLOW OUT   Anywhere
+22/tcp (OpenSSH (v6))      ALLOW IN    Anywhere (v6)
+3306/tcp (v6)              ALLOW IN    fd00::/8
+3306/tcp (v6)              ALLOW IN    10.0.0.0/8
+EOF
+run
+assert_contains "no ALLOW for it → WARN, bind locally" "$findings" $'WARN\tPostgreSQL (5432/tcp) listens on all interfaces, but ufw blocks it — better 127.0.0.1 only'
+assert_contains "ALLOW from some sources → WARN with them" "$findings" $'WARN\tMySQL/MariaDB (3306/tcp) listens on all interfaces, ufw lets in only 10.0.0.0/8, 192.168.1.20, fd00::/8'
+assert_contains "ALLOW on one interface → WARN"      "$findings" $'WARN\tRedis (6379/tcp) listens on all interfaces, ufw lets in only Anywhere on eth1'
+assert_contains "a range from anywhere → CRIT"       "$findings" $'CRIT\tMongoDB (27017/tcp) listens on all interfaces'
+assert_contains "a list, LIMIT, app name → CRIT"     "$findings" $'CRIT\tCouchDB (5984/tcp) listens on all interfaces'
+assert_contains "a UDP rule does not open TCP"       "$findings" $'WARN\tElasticsearch (9200/tcp) listens on all interfaces, but ufw blocks it'
+assert_contains "Docker publishes around ufw → CRIT" "$findings" $'CRIT\tMemcached (11211/tcp) listens on all interfaces'
+assert_contains "outgoing rules do not count"        "$findings" $'WARN\tInfluxDB (8086/tcp) listens on a public address, but ufw blocks it'
+sed -i 's/^Default: deny (incoming)/Default: allow (incoming)/' "$C/ufw.txt"; run
+assert_contains "ufw lets everything in → CRIT"      "$findings" $'CRIT\tPostgreSQL (5432/tcp) listens on all interfaces'
+printf 'Status: active\nDefault: deny (incoming)\n\nTo Action From\nOpenSSH ALLOW Anywhere\n' > "$C/ufw.txt"; run
+assert_contains "a rule it cannot read → CRIT"       "$findings" $'CRIT\tPostgreSQL (5432/tcp) listens on all interfaces'
+printf 'Status: inactive\n' > "$C/ufw.txt"; run
+assert_contains "ufw off → CRIT"                     "$findings" $'CRIT\tPostgreSQL (5432/tcp) listens on all interfaces'
+rm -rf "$C"
+
 echo "-- scenario: no firewall"
 C="$(new_collected)"
 : > "$C/ss.txt"; printf 'Status: inactive\n' > "$C/ufw.txt"; echo 0 > "$C/nft_lines.txt"
 run
-assert_contains "no firewall → WARN"                 "$findings" $'WARN\tNo active firewall'
+assert_contains "no firewall → WARN"                 "$findings" $'WARN\tNo firewall on the server (ufw, nftables, iptables)'
+assert_contains "... a provider firewall is out of sight" "$findings" "a provider firewall (Hetzner, AWS…) is out of sight of the scan"
 rm -rf "$C"
 
 echo "-- scenario: Docker host without a firewall (many Docker rules, none on incoming traffic)"
 C="$(new_collected)"
 : > "$C/ss.txt"; printf 'Status: inactive\n' > "$C/ufw.txt"; echo 150 > "$C/nft_lines.txt"; echo 40 > "$C/ipt_rules.txt"; echo 0 > "$C/input_filter.txt"
 run
-assert_contains "Docker's rules are not a firewall"  "$findings" $'WARN\tNo active firewall'
+assert_contains "Docker's rules are not a firewall"  "$findings" $'WARN\tNo firewall on the server'
 assert_contains "count of incoming rules shown"      "$body" "| Rules blocking incoming traffic | 0 |"
 rm -rf "$C"
 
@@ -138,7 +189,7 @@ C="$(new_collected)"
 : > "$C/ss.txt"; printf 'Status: inactive\n' > "$C/ufw.txt"; echo 2 > "$C/input_filter.txt"
 run
 assert_contains "incoming rules → INFO"              "$findings" $'INFO\tufw inactive, incoming traffic is filtered by nftables/iptables rules'
-assert_not_contains "... and no warning"             "$findings" "No active firewall"
+assert_not_contains "... and no warning"             "$findings" "No firewall"
 rm -rf "$C"
 
 echo "-- collect-root.sh: counting rules that block incoming traffic (real nft/iptables output)"
@@ -245,5 +296,8 @@ C=""
 run
 assert_contains "partial-report note"                "$body" "Without sudo, other accounts' processes are not visible."
 assert_not_contains "no nftables row without root"   "$body" "nftables (lines)"
+assert_not_contains "no claim about rules it cannot see" "$findings" "No firewall"
+grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf \
+  || assert_contains "... it says so"                "$body" "_Skipped: nftables/iptables rules (needs sudo)._"
 
 finish
