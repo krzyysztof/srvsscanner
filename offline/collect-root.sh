@@ -5,7 +5,7 @@
 # Runs a fixed list of read-only commands, keeps only what the report needs and saves it to a fresh
 # directory owned by the calling user. No parsing, no report, no network, no other files are sourced.
 # Filtered HERE, before anything leaves root: no fail2ban IP lists, no password hashes, no Redis password,
-# no full nginx or sshd configuration, no private keys (only their permissions), certificates without any key.
+# no full nginx, sshd or PostgreSQL configuration, no private keys (only their permissions), certificates without any key.
 #
 # Normally started by srvsscanner.sh (sudo asks for the password once). Manual use:
 #   sudo ./collect-root.sh             prints the directory with collected data
@@ -186,6 +186,50 @@ HBA_TRUST='{ sub(/\r$/, "") } /\\$/ { r = r substr($0, 1, length($0) - 1); next 
 for f in /etc/postgresql/*/*/pg_hba.conf; do
   [[ -f "$f" ]] && echo "$f|$(awk "$HBA_TRUST" "$f" 2>/dev/null)"
 done > "$OUT/pg_hba.txt"
+# PostgreSQL reads postgresql.conf, with what it includes where the include stands, then postgresql.auto.conf
+# (ALTER SYSTEM) from the data directory, which only root can read; the last value wins. The same code is in
+# collect-root.sh; tests/test_databases.sh keeps the two equal.
+# PG_CONF: one file → "name<TAB>value" per setting: names in any case, "=" optional, "#" outside quotes starts a
+# comment, '' or \' is a quote inside quotes.
+PG_CONF='{ sub(/\r$/, ""); s = $0; sub(/^[ \t]+/, "", s); if (!match(s, /^[A-Za-z_][A-Za-z0-9_.]*/)) next; n = tolower(substr(s, 1, RLENGTH)); s = substr(s, RLENGTH + 1); sub(/^[ \t]*=?[ \t]*/, "", s); v = ""; if (substr(s, 1, 1) == "\047") { L = length(s); for (i = 2; i <= L; i++) { c = substr(s, i, 1); if (c == "\\" && i < L) c = substr(s, ++i, 1); else if (c == "\047") { if (substr(s, i + 1, 1) != "\047") break; i++ } v = v c } if (i > L) next } else { match(s, /^[^ \t#]*/); v = substr(s, 1, RLENGTH) } gsub(/\t/, " ", v); print n "\t" v }'
+# pg_read ROOT FILE [DEPTH] — "name<TAB>file<TAB>value" per setting, in the order the server reads them: include,
+# include_if_exists and include_dir where they stand (relative to the file's directory; from a directory the regular
+# files that end in .conf, not hidden, in byte order — the scan runs in C.UTF-8). "?<TAB>file" = a file that cannot
+# be read (no access). FILE is the real path, ROOT goes before every path read (tests). Never a named pipe or a
+# device, at most 1 MiB of a file, 300 files and 10 levels: a guard against include loops.
+pg_read() {
+  local r="$1" f="$2" d="${3:-0}" n v p g
+  PG_N=$(( ${PG_N:-0} + 1 )); (( PG_N <= 300 && d <= 10 )) || return 0
+  if [[ ! -f "$r$f" ]]; then [[ -d "$r${f%/*}" && ! -x "$r${f%/*}" ]] && printf '?\t%s\n' "$f"; return 0; fi
+  [[ -r "$r$f" ]] || { printf '?\t%s\n' "$f"; return 0; }
+  while IFS=$'\t' read -r n v; do
+    p="${v%/}"; [[ "$p" == /* ]] || p="${f%/*}/$p"
+    case "$n" in
+      include|include_if_exists) pg_read "$r" "$p" $((d + 1)) ;;
+      include_dir)
+        if [[ -d "$r$p" && ! ( -r "$r$p" && -x "$r$p" ) ]]; then printf '?\t%s\n' "$p"; continue; fi
+        for g in "$r$p"/*.conf; do [[ -f "$g" ]] && pg_read "$r" "${g#"$r"}" $((d + 1)); done ;;
+      *) printf '%s\t%s\t%s\n' "$n" "$f" "$v" ;;
+    esac
+  done < <(head -c 1048576 -- "$r$f" | awk "$PG_CONF")
+}
+# pg_conf ROOT CONF — the settings the report shows, as the server ends up with them: "key<TAB>file<TAB>value" (file:
+# where the value comes from; both empty = not set), plus pg_read's "?" lines. No other value leaves: the files may
+# hold passwords (primary_conninfo, which pg_basebackup -R writes to postgresql.auto.conf).
+pg_conf() {
+  local all dd v="${2#/etc/postgresql/}"
+  PG_N=0; all="$(pg_read "$1" "$2")"
+  dd="$(awk -F'\t' '$1 == "data_directory" { d = $3 } END { print d }' <<<"$all")"
+  [[ -n "$dd" ]] || dd="/var/lib/postgresql/${v%/postgresql.conf}"   # Debian's default
+  [[ "$dd" == /* ]] || dd="${2%/*}/$dd"
+  { printf '%s\n' "$all"; PG_N=0; pg_read "$1" "${dd%/}/postgresql.auto.conf"; } | awk -F'\t' '
+    BEGIN { n = split("listen_addresses port ssl password_encryption log_connections", K, " ") }
+    $1 == "?" { print; next } { V[$1] = $3; F[$1] = $2 }
+    END { for (i = 1; i <= n; i++) print K[i] "\t" F[K[i]] "\t" V[K[i]] }'
+}
+for f in /etc/postgresql/*/*/postgresql.conf; do   # file, key, the file the value comes from, value
+  [[ -f "$f" ]] && pg_conf "" "$f" | while IFS= read -r l; do printf '%s\t%s\n' "$f" "$l"; done
+done > "$OUT/pg_conf.txt"
 # Redis: 0 = its default user works without a password, 1 = it does not, ? = unknown. The last "user default" line
 # decides (each one starts from reset: off, no password), else requirepass ("" = none); with aclfile only that file
 # counts (no default line there: Redis makes it "on nopass"). Only the digit leaves root. Same program in lib/11-databases.sh.

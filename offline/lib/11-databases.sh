@@ -18,6 +18,48 @@ any_addr() {
 }
 pg_on() { [[ "${1,,}" =~ ^(on|1|t|tr|tru|true|y|ye|yes)$ ]]; }   # PostgreSQL boolean: on/true/yes/1 or a prefix
 
+# PostgreSQL reads postgresql.conf, with what it includes where the include stands, then postgresql.auto.conf
+# (ALTER SYSTEM) from the data directory, which only root can read; the last value wins. The same code is in
+# collect-root.sh; tests/test_databases.sh keeps the two equal.
+# PG_CONF: one file → "name<TAB>value" per setting: names in any case, "=" optional, "#" outside quotes starts a
+# comment, '' or \' is a quote inside quotes.
+PG_CONF='{ sub(/\r$/, ""); s = $0; sub(/^[ \t]+/, "", s); if (!match(s, /^[A-Za-z_][A-Za-z0-9_.]*/)) next; n = tolower(substr(s, 1, RLENGTH)); s = substr(s, RLENGTH + 1); sub(/^[ \t]*=?[ \t]*/, "", s); v = ""; if (substr(s, 1, 1) == "\047") { L = length(s); for (i = 2; i <= L; i++) { c = substr(s, i, 1); if (c == "\\" && i < L) c = substr(s, ++i, 1); else if (c == "\047") { if (substr(s, i + 1, 1) != "\047") break; i++ } v = v c } if (i > L) next } else { match(s, /^[^ \t#]*/); v = substr(s, 1, RLENGTH) } gsub(/\t/, " ", v); print n "\t" v }'
+# pg_read ROOT FILE [DEPTH] — "name<TAB>file<TAB>value" per setting, in the order the server reads them: include,
+# include_if_exists and include_dir where they stand (relative to the file's directory; from a directory the regular
+# files that end in .conf, not hidden, in byte order — the scan runs in C.UTF-8). "?<TAB>file" = a file that cannot
+# be read (no access). FILE is the real path, ROOT goes before every path read (tests). Never a named pipe or a
+# device, at most 1 MiB of a file, 300 files and 10 levels: a guard against include loops.
+pg_read() {
+  local r="$1" f="$2" d="${3:-0}" n v p g
+  PG_N=$(( ${PG_N:-0} + 1 )); (( PG_N <= 300 && d <= 10 )) || return 0
+  if [[ ! -f "$r$f" ]]; then [[ -d "$r${f%/*}" && ! -x "$r${f%/*}" ]] && printf '?\t%s\n' "$f"; return 0; fi
+  [[ -r "$r$f" ]] || { printf '?\t%s\n' "$f"; return 0; }
+  while IFS=$'\t' read -r n v; do
+    p="${v%/}"; [[ "$p" == /* ]] || p="${f%/*}/$p"
+    case "$n" in
+      include|include_if_exists) pg_read "$r" "$p" $((d + 1)) ;;
+      include_dir)
+        if [[ -d "$r$p" && ! ( -r "$r$p" && -x "$r$p" ) ]]; then printf '?\t%s\n' "$p"; continue; fi
+        for g in "$r$p"/*.conf; do [[ -f "$g" ]] && pg_read "$r" "${g#"$r"}" $((d + 1)); done ;;
+      *) printf '%s\t%s\t%s\n' "$n" "$f" "$v" ;;
+    esac
+  done < <(head -c 1048576 -- "$r$f" | awk "$PG_CONF")
+}
+# pg_conf ROOT CONF — the settings the report shows, as the server ends up with them: "key<TAB>file<TAB>value" (file:
+# where the value comes from; both empty = not set), plus pg_read's "?" lines. No other value leaves: the files may
+# hold passwords (primary_conninfo, which pg_basebackup -R writes to postgresql.auto.conf).
+pg_conf() {
+  local all dd v="${2#/etc/postgresql/}"
+  PG_N=0; all="$(pg_read "$1" "$2")"
+  dd="$(awk -F'\t' '$1 == "data_directory" { d = $3 } END { print d }' <<<"$all")"
+  [[ -n "$dd" ]] || dd="/var/lib/postgresql/${v%/postgresql.conf}"   # Debian's default
+  [[ "$dd" == /* ]] || dd="${2%/*}/$dd"
+  { printf '%s\n' "$all"; PG_N=0; pg_read "$1" "${dd%/}/postgresql.auto.conf"; } | awk -F'\t' '
+    BEGIN { n = split("listen_addresses port ssl password_encryption log_connections", K, " ") }
+    $1 == "?" { print; next } { V[$1] = $3; F[$1] = $2 }
+    END { for (i = 1; i <= n; i++) print K[i] "\t" F[K[i]] "\t" V[K[i]] }'
+}
+
 # pg_hba.conf → number of "trust" rules for network connections (login without a password). The same program is
 # in collect-root.sh, which sources nothing; tests/test_databases.sh keeps the two equal.
 HBA_TRUST='{ sub(/\r$/, "") } /\\$/ { r = r substr($0, 1, length($0) - 1); next } { $0 = r $0; r = ""; q = 0; L = length($0); for (i = 1; i <= L; i++) { c = substr($0, i, 1); if (c == "\"") q = !q; else if (c == "#" && !q) { $0 = substr($0, 1, i - 1); break } } m = ""; for (i = NF; i > 4; i--) if ($i !~ /=/) { m = $i; break } if ($1 ~ /^host/ && m == "trust") n++ } END { print n + 0 }'
@@ -89,17 +131,23 @@ section_databases() {
   h2 "$(m s_databases)"
   local found=0 f v k
 
-  local pgc hba bad listen ssl show
+  local pgc hba bad show pg src
   for pgc in "$SYSROOT"/etc/postgresql/*/*/postgresql.conf; do
     [[ -e "$pgc" ]] || continue
     show="${pgc#"$SYSROOT"}"   # the real path: shown, and the key of collect-root.sh data
     found=1; out ""; out "**PostgreSQL** \`$show\`"; out ""
-    if [[ -r "$pgc" ]]; then
-      header "$(m h_setting)" "$(m h_value)"
-      for k in listen_addresses port ssl password_encryption log_connections; do row "$k" "$(conf_val "$pgc" "$k")"; done
-      listen="$(conf_val "$pgc" listen_addresses)"; ssl="$(conf_val "$pgc" ssl)"
-      any_addr "$listen" && ! pg_on "$ssl" && finding WARN f_pg_nossl "$show"
-      [[ "$(conf_val "$pgc" password_encryption)" == md5 ]] && finding INFO f_pg_md5
+    if cf pg_conf.txt; then pg="$(awk -F'\t' -v c="$show" '$1 == c { sub(/^[^\t]*\t/, ""); print }' "$C/pg_conf.txt")"
+    elif [[ -r "$pgc" ]]; then pg="$(pg_conf "$SYSROOT" "$show")"
+    else pg=""; fi
+    if [[ -n "$pg" ]]; then   # key, the file the value comes from, value; "?" = a file not read
+      header "$(m h_setting)" "$(m h_value)" "$(m h_file)"
+      while IFS=$'\t' read -r k src v; do [[ "$k" == "?" ]] || row "$k" "$v" "$src"; done <<<"$pg"
+      [[ "$pg" == *$'\n?\t'* || "$pg" == $'?\t'* ]] && out ""   # notes under the table, not in it
+      while IFS=$'\t' read -r k src v; do [[ "$k" != "?" ]] || skipped needs_sudo "$src"; done <<<"$pg"
+      v="$(awk -F'\t' '$1 == "ssl" { print $3 }' <<<"$pg")"
+      any_addr "$(awk -F'\t' '$1 == "listen_addresses" { print $3 }' <<<"$pg")" && ! pg_on "$v" && finding WARN f_pg_nossl "$show"
+      v="$(awk -F'\t' '$1 == "password_encryption" { print $3 }' <<<"$pg")"
+      [[ "${v,,}" == md5 ]] && finding INFO f_pg_md5
     else
       skipped sk_cfg_sudo PostgreSQL
     fi
