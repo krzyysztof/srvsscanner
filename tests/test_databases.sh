@@ -347,6 +347,61 @@ MY_V=""
 my_run $'[mysqld]\nbind-address = 127.0.0.1'
 assert_eq "unknown server: no guess"             "$findings" ""
 
+echo "-- collect-root.sh: SET PERSIST values from mysqld-auto.cnf (JSON) — only the checked keys leave root"
+MY_AUTO="$(sed -nE "s/^MY_AUTO='(.*)'$/\1/p" "$ROOT/offline/collect-root.sh")"
+auto() { printf '%s\n' "$1" | awk -v f=/var/lib/mysql/mysqld-auto.cnf "$MY_AUTO"; }
+F=/var/lib/mysql/mysqld-auto.cnf
+res="$(auto '{ "Version" : 1 , "mysql_server" : { "local_infile" : { "Value" : "ON" , "Metadata" : { "Timestamp" : 1700000000000000 , "User" : "admin_jan" , "Host" : "localhost" } } , "max_connections" : { "Value" : "152" , "Metadata" : { "Timestamp" : 1700000000000000 , "User" : "admin_jan" , "Host" : "localhost" } } , "mysql_server_static_options" : { "bind_address" : { "Value" : "0.0.0.0" , "Metadata" : { "Timestamp" : 1700000000000000 , "User" : "admin_jan" , "Host" : "localhost" } } } } }')"
+assert_eq "format 1, one line: the checked keys" "$res" "$F"$'\tlocal_infile\tON\n'"$F"$'\tbind_address\t0.0.0.0'
+assert_not_contains "... not who set them"       "$res" "admin_jan"
+res="$(auto '{
+  "Version": 2,
+  "mysql_static_variables": {
+    "mysqlx_bind_address": { "Value": "*", "Metadata": { "Timestamp": 1, "User": "root", "Host": "localhost" } },
+    "port": { "Value": "3307", "Metadata": { "Timestamp": 1, "User": "root", "Host": "localhost" } }
+  },
+  "mysql_sensitive_variables": { "replication_password": { "Value": "FakePersistSecret1", "Metadata": {} } },
+  "mysql_dynamic_variables": { "require_secure_transport": { "Value": "OFF", "Metadata": {} } }
+}')"
+assert_eq "format 2, spread over lines"         "$res" "$F"$'\tmysqlx_bind_address\t*\n'"$F"$'\tport\t3307\n'"$F"$'\trequire_secure_transport\tOFF'
+assert_not_contains "... nothing else leaves"   "$res" "FakePersistSecret1"
+D="$(mktemp -d)"
+printf '[mysqld]\ndatadir = /srv/mysql/\n' > "$D/a.cnf"; printf '[mysqld]\n  datadir="/data/db"   # moved\n' > "$D/b.cnf"
+printf '[client]\npassword = FakeDebianPass2\n[mysqld]\ndatadir = /nope\n' > "$D/debian.cnf"
+dd="$(sed -n '/^my_datadirs()/,/^}/p' "$ROOT/offline/collect-root.sh")"
+assert_eq "data directories: the default, then datadir =" \
+  "$(bash -c "$dd"'; my_datadirs "$@"' _ "$D/a.cnf" "$D/b.cnf" "$D/debian.cnf" "$D/missing.cnf")" $'/var/lib/mysql\n/srv/mysql/\n/data/db'
+rm -rf "$D"
+
+echo "-- MySQL: SET PERSIST values (root data) win over the option files, for the data directory the server uses"
+my_auto_run() {   # my_auto_run MY.CNF AUTO-LINES — collected mysqld_auto.txt, then the scan
+  SYSROOT="$(mktemp -d)"; C="$(new_collected)"; MYSQLD=yes; put /etc/mysql/my.cnf "$1"
+  printf '%b' "$2" > "$C/mysqld_auto.txt"; run; rm -rf "$SYSROOT" "$C"; C=""; }
+MY_V="mysql 8.0"; LOCAL=$'[mysqld]\nbind-address = 127.0.0.1\nmysqlx-bind-address = 127.0.0.1'
+AUTO='/var/lib/mysql/mysqld-auto.cnf\tlocal_infile\tON\n/var/lib/mysql/mysqld-auto.cnf\tbind_address\t0.0.0.0\n/srv/old/mysqld-auto.cnf\tskip_networking\tON\n'
+my_auto_run "$LOCAL" "$AUTO"
+assert_contains "persisted bind_address → WARN"  "$findings" "$BIND0"
+assert_contains "persisted local_infile → WARN"  "$findings" "$INFILE"
+assert_contains "the table says where from"      "$body" "| bind-address | 0.0.0.0 (SET PERSIST) |"
+assert_contains "... for each value"             "$body" "| local-infile | ON (SET PERSIST) |"
+assert_contains "... the file is listed last"    "$body" '**MySQL/MariaDB** (`/etc/mysql/my.cnf /var/lib/mysql/mysqld-auto.cnf`)'
+assert_contains "another data directory: not used" "$body" "| skip-networking | — |"
+my_auto_run "$LOCAL"$'\ndatadir = /srv/old/' "$AUTO"
+assert_eq "datadir = /srv/old: its file counts" "$findings" ""
+assert_contains "... skip-networking from it"   "$body" "| skip-networking | ON (SET PERSIST) |"
+my_auto_run "$LOCAL"$'\npersisted_globals_load = OFF' "$AUTO"
+assert_eq "persisted_globals_load = OFF: the server ignores it" "$findings" ""
+my_auto_run "$LOCAL" ""
+assert_eq "nothing persisted → the files"        "$findings" ""
+assert_not_contains "... no note"                "$body" "SET PERSIST"
+my_run "$LOCAL"
+assert_contains "no root data: a note under the table" "$body" \
+  $'| mysqlx-bind-address | 127.0.0.1 |\n\n_Skipped: MySQL SET PERSIST settings in mysqld-auto.cnf (needs sudo)._'
+MY_V="mariadb 10.11"
+my_run $'[mysqld]\nbind-address = 127.0.0.1\nlocal-infile = 0'
+assert_not_contains "MariaDB has no SET PERSIST" "$body" "SET PERSIST"
+MY_V=""
+
 echo "-- collect-root.sh: trust rules for network connections in pg_hba.conf"
 HBA_TRUST="$(sed -nE "s/^HBA_TRUST='(.*)'$/\1/p" "$ROOT/offline/collect-root.sh")"
 assert_eq "the same rule in lib/11-databases.sh" \

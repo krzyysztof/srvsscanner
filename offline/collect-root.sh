@@ -247,6 +247,23 @@ pg_conf() {
 for f in /etc/postgresql/*/*/postgresql.conf; do   # file, key, the file the value comes from, value
   [[ -f "$f" ]] && pg_conf "" "$f" | while IFS= read -r l; do printf '%s\t%s\n' "$f" "$l"; done
 done > "$OUT/pg_conf.txt"
+# MySQL 8: SET PERSIST writes to mysqld-auto.cnf (JSON) in the data directory, which only root and mysql can read; the
+# server reads it after every option file. Only the values of these keys leave root, as "file<TAB>key<TAB>value": not
+# the other settings, not who set them (Metadata). Data directories: the default one and each "datadir =" in the option
+# files (never debian.cnf); lib/11-databases.sh takes the one the server uses.
+MY_AUTO='{ s = s " " $0 } END { while (match(s, /"(bind_address|skip_networking|local_infile|require_secure_transport|port|mysqlx_bind_address)"[[:space:]]*:[[:space:]]*\{[[:space:]]*"Value"[[:space:]]*:[[:space:]]*"[^"\\]*"/)) { m = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); k = m; sub(/^"/, "", k); sub(/".*/, "", k); v = m; sub(/"$/, "", v); sub(/.*"/, "", v); print f "\t" k "\t" v } }'
+my_datadirs() {   # option files → the data directories to look in: the default one, then each "datadir =" value
+  local c
+  echo /var/lib/mysql
+  for c in "$@"; do
+    [[ "${c##*/}" == debian.cnf ]] && continue
+    grep -sE '^[[:space:]]*datadir[[:space:]]*=' "$c" | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]+#.*$//; s/[[:space:]]+$//' | tr -d "\"'"
+  done
+}
+my_datadirs /etc/my.cnf /etc/mysql/my.cnf /etc/mysql/*.cnf /etc/mysql/*/*.cnf | awk '!s[$0]++' | while IFS= read -r d; do
+  f="${d%/}/mysqld-auto.cnf"
+  [[ "$d" == /* ]] && ! on_dead "$f" && [[ -f "$f" && ! -L "$f" ]] && head -c 1048576 -- "$f" | awk -v f="$f" "$MY_AUTO"
+done > "$OUT/mysqld_auto.txt"
 # Redis: 0 = its default user works without a password, 1 = it does not, ? = unknown. The last "user default" line
 # decides (each one starts from reset: off, no password), else requirepass ("" = none); with aclfile only that file
 # counts (no default line there: Redis makes it "on nopass"). Only the digit leaves root. Same program in lib/11-databases.sh.
