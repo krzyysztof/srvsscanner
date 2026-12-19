@@ -45,10 +45,12 @@ LANG_CODE=""
 IMAGE_MAX_DAYS=90     # older image in use → WARN
 CERT_WARN_DAYS=30     # certificate: WARN / CRIT below this many days left — for shorter-lived
 CERT_CRIT_DAYS=14     # certificates below a third / a sixth of their lifetime (lib/10-web.sh)
+DF_SHARE_WAIT=10      # seconds df may wait for one network share (NFS, SMB…) before it counts as not responding
 # Prefix for the system files read by sections 1, 2, 8, 10 (Apache and the certificates it names) and 11
-# (/etc, /usr, /var, /boot): empty = this machine. Other sections ignore it; web roots (DocumentRoot) stay real
-# paths, as section 12 scans this machine. Only the tests set it, after loading this file. Never taken from
-# the environment: a scan of fake files would report a fake "all fine". collect-root.sh has no such prefix.
+# (/etc, /usr, /var, /boot, /proc/self/mounts): empty = this machine. Other sections ignore it; web roots
+# (DocumentRoot) stay real paths, as section 12 scans this machine. Only the tests set it, after loading this file.
+# Never taken from the environment: a scan of fake files would report a fake "all fine". collect-root.sh has no
+# such prefix.
 SYSROOT=""
 
 # The online version sources this file and appends its own sections here. No network code in this file.

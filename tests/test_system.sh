@@ -9,13 +9,24 @@ KERNEL="6.8.0-40-generic"; NTP=yes
 uname() { [[ "${1:-}" == -r ]] && echo "$KERNEL" || echo x86_64; }
 has() { case "$1" in timedatectl) return 0 ;; systemd-detect-virt) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
 timedatectl() { case "$*" in *Timezone*) echo UTC ;; *NTPSynchronized*) echo "$NTP" ;; esac; }
-df() {   # one disk 92% full, inodes 95% used on /
-  case " $* " in
-    *" -iP "*) printf '%s\n' 'Filesystem Inodes IUsed IFree IUse% Mounted on' '/dev/sda1 1000 950 50 95% /' '/dev/sdb1 1000 10 990 1% /data' ;;
-    *" -P "*)  printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on' '/dev/sda1 100 50 50 50% /' '/dev/sdb1 100 92 8 92% /data' ;;
-    *)         echo "Filesystem Type Size Used Avail Use% Mounted on" ;;
-  esac
-}
+# a fake df program (timeout runs programs, not shell functions): local disks — one 92% full, inodes 95% used on /;
+# network shares — /mnt/nas fine, /mnt/smb 95% full, /mnt/a b 100% full, /mnt/dead never answers
+FAKEBIN="$(mktemp -d)"; PATH="$FAKEBIN:$PATH"; DF_SHARE_WAIT=1
+cat > "$FAKEBIN/df" <<'EOF'
+#!/bin/sh
+H='Filesystem Type Size Used Avail Use% Mounted on'
+case " $* " in
+  *" -liP "*)  printf '%s\n' 'Filesystem Inodes IUsed IFree IUse% Mounted on' '/dev/sda1 1000 950 50 95% /' '/dev/sdb1 1000 10 990 1% /data' ;;
+  *" -lP "*)   printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on' '/dev/sda1 100 50 50 50% /' '/dev/sdb1 100 92 8 92% /data' ;;
+  *" -lhPT "*) printf '%s\n' "$H" '/dev/sda1 ext4 100G 50G 50G 50% /' ;;
+  *" /mnt/dead "*) exec sleep 30 ;;
+  *" /mnt/nas "*) printf '%s\n' "$H" 'nas:/export nfs4 1.0T 100G 900G 10% /mnt/nas' ;;
+  *" /mnt/smb "*) printf '%s\n' "$H" '//srv/share cifs 1.0T 950G 50G 95% /mnt/smb' ;;
+  *" /mnt/a b "*) printf '%s\n' "$H" 'nas:/b nfs 1.0G 1.0G 0 100% /mnt/a b' ;;
+  *) echo "df: unexpected $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$FAKEBIN/df"
 
 run() { reset_state; SECTION="1. System"; section_system 2>/dev/null; close_section
         body="$(cat "$BODY")"; findings="$(cut -f1,3 "$FINDINGS")"; }
@@ -74,6 +85,25 @@ assert_not_contains "50% disk is fine"           "$findings" "Disk / is"
 assert_contains "95% inodes → WARN"              "$findings" $'WARN\tRunning out of inodes on / (95%)'
 rm -rf "$SYSROOT"
 
+echo "-- network shares: each one asked on its own, with a time limit; one that hangs does not stop the scan"
+SYSROOT="$(mktemp -d)"; KERNEL="6.8.0-45-generic"; NTP=yes
+put /proc/self/mounts '/dev/sda1 / ext4 rw 0 0
+nas:/export /mnt/nas nfs4 rw 0 0
+//srv/share /mnt/smb cifs rw 0 0
+dead:/x /mnt/dead nfs rw 0 0
+nas:/b /mnt/a\040b nfs rw 0 0
+//not/a/share /mnt/fuse fuse.thing rw 0 0
+tmpfs /run tmpfs rw 0 0'
+s=$SECONDS; run
+assert_eq "the scan goes on after DF_SHARE_WAIT" "$(( SECONDS - s < 10 ))" 1
+assert_contains "a share that hangs → WARN"      "$findings" $'WARN\tNetwork share /mnt/dead does not respond (df waited 1 s) — skipped'
+assert_contains "a full share → WARN"            "$findings" $'WARN\tDisk /mnt/smb is 95% full'
+assert_contains "\\040 in /proc/mounts is a space" "$findings" $'WARN\tDisk /mnt/a b is 100% full'
+assert_contains "shares in the disk list"        "$body" "nas:/export nfs4 1.0T 100G 900G 10% /mnt/nas"
+assert_contains "... after the local disks"      "$body" $'/dev/sda1 ext4 100G 50G 50G 50% /\nnas:/export'
+assert_not_contains "//… is SMB only for SMB file systems" "$findings" "/mnt/fuse"
+rm -rf "$SYSROOT"
+
 echo "-- newest kernel running, no reboot file, clock in sync; other flavours are not updates"
 SYSROOT="$(mktemp -d)"; KERNEL="6.8.0-45-generic"; NTP=yes
 for k in 6.8.0-40-generic 6.8.0-45-generic 6.8.0-50-lowlatency; do put "/boot/vmlinuz-$k" ""; done
@@ -94,4 +124,5 @@ KERNEL="5.15.0-1-grs-ipv6-64"; run   # provider's kernel, not from /boot
 assert_not_contains "provider kernel: fine"      "$findings" "older kernel"
 KERNEL="6.8.0-45-generic"; rm -rf "$SYSROOT"; SYSROOT=""
 
+rm -rf "$FAKEBIN"
 finish

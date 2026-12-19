@@ -110,6 +110,8 @@ M[f_kernel_old]='Running older kernel (%s), %s installed — reboot needed'
 M[f_reboot]='Reboot required%s'
 M[f_ntp]='Clock not synchronized (NTP)'
 M[f_disk]='Disk %s is %s%% full'
+M[f_share_hung]='Network share %s does not respond (df waited %s s) — skipped'
+M[sk_df_time]='disk list (df did not finish in %s s)'
 M[f_inodes]='Running out of inodes on %s (%s%%)'
 
 # --- 2. Updates ---

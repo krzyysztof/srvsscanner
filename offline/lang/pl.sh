@@ -109,6 +109,8 @@ M[f_kernel_old]='Działa starsze jądro (%s), zainstalowane %s — wymaga restar
 M[f_reboot]='Wymagany restart%s'
 M[f_ntp]='Zegar bez synchronizacji NTP'
 M[f_disk]='Dysk %s zajęty w %s%%'
+M[f_share_hung]='Udział sieciowy %s nie odpowiada (df czekał %s s) — pominięty'
+M[sk_df_time]='lista dysków (df nie skończył w %s s)'
 M[f_inodes]='Kończą się i-węzły na %s (%s%%)'
 
 # --- 2. Aktualizacje ---
