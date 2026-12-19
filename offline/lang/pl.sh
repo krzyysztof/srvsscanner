@@ -319,6 +319,8 @@ M[f_env_world]='%s czytelny dla wszystkich (%s) — chmod 600'
 M[f_env_webroot]='%s w katalogu WWW (%s) — do pobrania z internetu'
 M[f_key_world]='Klucz %s czytelny dla wszystkich (%s) — chmod 600'
 M[f_key_group]='Klucz %s czytelny dla grupy %s (%s)'
+M[note_dir_closed]='katalog %s (%s) nie wpuszcza innych'
+M[note_dir_group]='katalog %s (%s) wpuszcza tylko grupę %s'
 
 # --- 13. Cron ---
 M[s_cron]='13. Cron'

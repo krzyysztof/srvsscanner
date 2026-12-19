@@ -320,6 +320,8 @@ M[f_env_world]='%s is world-readable (%s) — chmod 600'
 M[f_env_webroot]='%s inside web root (%s) — downloadable'
 M[f_key_world]='Key %s is world-readable (%s) — chmod 600'
 M[f_key_group]='Key %s is readable by group %s (%s)'
+M[note_dir_closed]='directory %s (%s) keeps others out'
+M[note_dir_group]='directory %s (%s) lets in only group %s'
 
 # --- 13. Cron ---
 M[s_cron]='13. Cron'
