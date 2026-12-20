@@ -19,12 +19,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from scanner import VERSION  # noqa: E402
-from scanner.anon import anonymization  # noqa: E402
-from scanner.context import Context  # noqa: E402
-from scanner.report import Report  # noqa: E402
-from scanner.sections import prepare, run_sections  # noqa: E402
-from scanner.texts import Texts  # noqa: E402
+from lib import VERSION, ported, section, section_function  # noqa: E402
+from lib.anon import anonymization  # noqa: E402
+from lib.context import Context  # noqa: E402
+from lib.report import Report  # noqa: E402
+from lib.texts import Texts  # noqa: E402
 
 LANG_DIR = HERE.parent / "offline" / "lang"
 
@@ -57,8 +56,10 @@ def main(argv: list) -> int:
     host = socket.gethostname().split(".")[0]
     ctx = Context(collected=collected)
     report = Report(t, progress=lambda s: print(f"==> {s}", file=sys.stderr))
-    prepare(ctx)
-    run_sections(report, ctx)
+    section("05-network").detect_ssh_ports(ctx)   # as main: SSH's ports, then one question to each network share
+    ctx.ask_shares()
+    for name in ported():
+        section_function(name)(report, ctx)
 
     text, summary = report.build(host=host, scanner=f"srvsscanner.py {VERSION}", full=collected is not None,
                                  seconds=int(time.time() - start), notice=NOTICE.get(t.code, NOTICE["en"]),

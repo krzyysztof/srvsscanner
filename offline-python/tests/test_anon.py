@@ -14,9 +14,9 @@ from typing import List
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scanner import anon  # noqa: E402
-from scanner.context import Context  # noqa: E402
-from scanner.sed import Sed, ere  # noqa: E402
+from lib import anon  # noqa: E402
+from lib.context import Context  # noqa: E402
+from lib.sed import Sed, ere  # noqa: E402
 from tests.bashref import REPO, bash, fake_bin  # noqa: E402
 
 CORE = (REPO / "offline" / "lib" / "core.sh").read_text(encoding="utf-8")
@@ -339,8 +339,8 @@ class BuildTest(AnonBase):
     """The whole report: control characters, IPs, secrets, domains and names — as build_report puts them together."""
 
     def test_report_as_bash(self):
-        from scanner.report import Finding, Report
-        from scanner.texts import Texts
+        from lib.report import Finding, Report
+        from lib.texts import Texts
         from tests.bashref import LANG_DIR
         r = random.Random(3)
         ctl = ["\x1b[7m", "\x07", "\r", "\x9b", "\udcc2\udc9b", "\udcff", "1.2.3\x01.4", "pass\x7fword=x"]

@@ -12,12 +12,16 @@ from typing import Dict, Optional, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scanner.context import Context  # noqa: E402
-from scanner.sections.network import (addr_scope, detect_ssh_ports, docker_api_ports, parse_ss,  # noqa: E402
-                                      parse_ufw, section_network, ufw_access)
-from scanner.report import Report  # noqa: E402
-from scanner.texts import Texts  # noqa: E402
+from lib.context import Context  # noqa: E402
+from lib import section  # noqa: E402
+from lib.report import Report  # noqa: E402
+from lib.texts import Texts  # noqa: E402
 from tests.bashref import LANG_DIR, bash, bash_network  # noqa: E402
+
+_net = section("05-network")
+addr_scope, detect_ssh_ports, docker_api_ports, parse_ss = (_net.addr_scope, _net.detect_ssh_ports,
+                                                            _net.docker_api_ports, _net.parse_ss)
+parse_ufw, section_network, ufw_access = _net.parse_ufw, _net.section_network, _net.ufw_access
 
 UFW_DB = """Status: active
 Logging: on (low)

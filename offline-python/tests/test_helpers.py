@@ -8,10 +8,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scanner.context import unescape_mount  # noqa: E402
-from scanner.helpers import human, join_list, lines_of, os_ecosystem, tdiv, version_of, yn  # noqa: E402
-from scanner.report import code, md_plain  # noqa: E402
-from scanner.texts import Texts  # noqa: E402
+from lib.context import unescape_mount  # noqa: E402
+from lib.helpers import human, join_list, lines_of, os_ecosystem, tdiv, version_of, yn  # noqa: E402
+from lib.report import code, md_plain  # noqa: E402
+from lib.texts import Texts  # noqa: E402
 from tests.bashref import LANG_DIR, bash  # noqa: E402
 
 

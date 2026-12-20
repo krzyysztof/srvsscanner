@@ -7,8 +7,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from ..context import Context
-from ..report import Report
+from .context import Context
+from .report import Report
 
 # Services that should almost never be public (databases, caches, internal APIs).
 RISKY_PORTS: Dict[str, str] = {

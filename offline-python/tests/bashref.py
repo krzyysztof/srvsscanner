@@ -38,14 +38,15 @@ def _gnu_dir() -> Optional[str]:
 GNU = _gnu_dir()
 
 
-def bash(script: str, *args: str, stdin: bytes = b"", path: Sequence[str] = ()) -> bytes:
+def bash(script: str, *args: str, stdin: bytes = b"", path: Sequence[str] = (),
+         env_extra: Optional[Dict[str, str]] = None, timeout: float = 120) -> bytes:
     """Run SCRIPT with the Bash engine loaded (as tests/lib.sh loads it); ARGS are $1, $2…; PATH: directories put
-    before PATH (fake commands)."""
+    before PATH (fake commands); ENV_EXTRA: more environment variables."""
     full = 'source "$ROOT/tests/lib.sh"; load_engine\n' + script
-    env = dict(os.environ, ROOT=str(REPO), LC_ALL="C.UTF-8")
+    env = dict(os.environ, ROOT=str(REPO), LC_ALL="C.UTF-8", **(env_extra or {}))
     env["PATH"] = ":".join([*path, *([GNU] if GNU else []), env.get("PATH", "/usr/bin:/bin")])
     res = subprocess.run(["bash", "-c", full, "bashref", *args], input=stdin, capture_output=True,
-                         env=env, timeout=120, check=False)
+                         env=env, timeout=timeout, check=False)
     if res.returncode != 0:
         raise RuntimeError(f"bash failed ({res.returncode}): {res.stderr.decode(errors='replace')[-500:]}")
     return res.stdout

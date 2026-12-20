@@ -1,6 +1,6 @@
 """The secret filter and the anonymization — as offline/lib/core.sh (strip_ctl, redact_secrets, mask_ips,
 prepare_anonymization). The sed rules are the Bash version's, word for word (tests/test_anon.py compares them), run by
-scanner/sed.py.
+lib/sed.py.
 
 What is shortened: IPs to three parts (0.0.0.0 and 127.x stay: they tell who can connect), domains of this server's
 sites and certificates and those in links and e-mail addresses (public services stay), the host name, personal
@@ -13,6 +13,7 @@ import re
 from typing import List, Optional, Sequence, Tuple
 
 from .sed import Sed, ere
+from .shell import awk_cmp
 
 # --- control characters ---------------------------------------------------------------------------------------------
 
@@ -282,7 +283,6 @@ _ESC = re.compile(r"[\].*^$/\[+?(){}|\\]")
 _ESCR = re.compile(r"[\\/&]")
 _DOMAIN_OK = re.compile(r"[A-Za-z0-9.-]+")
 _HOST_OK = re.compile(r"[A-Za-z0-9-]{4,}")
-_AWK_NUM = re.compile(r"[ \t\n]*[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?[ \t\n]*")
 
 
 def _esc(s: str) -> str:
@@ -362,16 +362,7 @@ def _uid_personal(uid: str) -> bool:
     return n >= 1000 and (n < 60000 or n > 65535)
 
 
-def _awk_ge(field: str, n: int) -> int:
-    """awk's comparison of a field with a number: as numbers if the field looks like one, otherwise as text."""
-    if _AWK_NUM.fullmatch(field):
-        a = float(field)
-        return (a > n) - (a < n)
-    s = str(n)
-    return (field > s) - (field < s)
-
-
-def personal_accounts(ctx) -> List[str]:   # noqa: ANN001 — Context (scanner.context), not imported: no cycle
+def personal_accounts(ctx) -> List[str]:   # noqa: ANN001 — Context (lib/context.py), not imported: no cycle
     """Account names to shorten: UID 1000+ (not the 60000–65535 system range), and crontab owners."""
     out = []
     lines = ctx.run(["getent", "passwd"]).out.split("\n")
@@ -380,7 +371,7 @@ def personal_accounts(ctx) -> List[str]:   # noqa: ANN001 — Context (scanner.c
     for line in lines:
         f = line.split(":")
         uid = f[2] if len(f) > 2 else ""
-        if _awk_ge(uid, 1000) >= 0 and (_awk_ge(uid, 60000) < 0 or _awk_ge(uid, 65535) > 0):
+        if awk_cmp(uid, 1000) >= 0 and (awk_cmp(uid, 60000) < 0 or awk_cmp(uid, 65535) > 0):
             out.append(f[0])
     cron = ctx.collected / "cron" if ctx.collected is not None else None
     if cron is None or not cron.is_dir():

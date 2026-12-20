@@ -11,9 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scanner.context import Context, run  # noqa: E402
-from scanner.report import Report  # noqa: E402
-from scanner.texts import Texts  # noqa: E402
+from lib.context import Context, run  # noqa: E402
+from lib.report import Report  # noqa: E402
+from lib.texts import Texts  # noqa: E402
 from tests.bashref import GNU, LANG_DIR, bash, fake_bin  # noqa: E402
 
 NOW = 1766232000   # 2025-12-20 12:00 UTC
