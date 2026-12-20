@@ -123,6 +123,8 @@ class Context:
     domains: List[str] = field(default_factory=list)   # of this server's sites and certificates: always shortened
     webroots: List[str] = field(default_factory=list)  # the web servers' document roots (section 10, for section 12)
     docker_api_ports: Optional[List[str]] = None                    # None: read from Docker's configuration
+    no_containers: bool = False                                     # --no-containers: no docker exec (section 9)
+    inventory: List[str] = field(default_factory=list)  # ecosystem|name|version|where — for the online version (OSV)
     # from /etc/os-release, set by section 1 (OS_ID, OS_VERSION, OS_NAME, OS_CODENAME in the Bash version)
     os_id: str = ""
     os_version: str = ""

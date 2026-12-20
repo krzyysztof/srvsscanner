@@ -260,6 +260,23 @@ def sort_n(s: str) -> Decimal:
 
 # --- awk (mawk) ----------------------------------------------------------------------------------------------------
 
+_AWK_ESC = re.compile(rb"\\(?:([0-7]{1,3})|x([0-9A-Fa-f]{1,2})|(.))", re.S)
+_AWK_CHAR = {b"\\": b"\\", b'"': b'"', b"n": b"\n", b"t": b"\t", b"a": b"\a", b"b": b"\b", b"f": b"\f",
+             b"r": b"\r", b"v": b"\v"}
+
+
+def awk_v(s: str) -> str:
+    """The value mawk's -v NAME=S gives NAME: escapes processed — \\n \\t \\" \\\\ …, octal (up to 3 digits, the byte
+    value modulo 256) and hex (up to 2 digits); any other backslash stays, with what follows it."""
+    def one(m: "re.Match[bytes]") -> bytes:
+        if m.group(1):
+            return bytes([int(m.group(1), 8) & 0xFF])
+        if m.group(2):
+            return bytes([int(m.group(2), 16)])
+        return _AWK_CHAR.get(m.group(3), m.group(0))
+    return _AWK_ESC.sub(one, s.encode("utf-8", "surrogateescape")).decode("utf-8", "surrogateescape")
+
+
 def awk_fields(line: str) -> List[str]:
     """awk's fields with the default separator: between runs of spaces, tabs and newlines."""
     return words(line)

@@ -3,18 +3,21 @@
 A scenario is a directory:
   collected/   collect-root.sh's data (none: a run without root data)
   root/        SYSROOT, the system's files (none: this machine's)
-  run/KEY      what a command prints — KEY is its words joined by "_", other characters than [A-Za-z0-9._-] as "_";
+  run/KEY      what a command prints — KEY is its words joined by "_", other characters than [A-Za-z0-9._-] as "_"
+               (over 200 characters: the first 100, "_" and the MD5 of the whole);
   rc/KEY       … and its exit status (default 0). A command without run/KEY prints nothing and fails (1).
   has/NAME     "1" or "0": whether has NAME finds it (none: as on this machine)
   bin/         programs that command -v finds (only these; none: as on this machine)
   detect_ssh   (a file) detect_ssh_ports before the section, as main does (it copies sshd.txt for section 6)
   ask_shares   (a file) ask the network shares before the section, as main does (df must be one of the commands)
+  no_containers (a file) as --no-containers
 The commands systemctl, getent, crontab and id are always the scenario's, and those a test adds (Scenarios(faked=…)).
 t (the time limit) runs them without one: a time limit that ran out is rc/KEY 124. Bash runs the scenarios in a few
 processes; both versions get the same time (NOW) and host name.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import secrets
@@ -34,8 +37,10 @@ from tests.bashref import GNU, LANG_DIR, bash
 FAKED = ("systemctl", "getent", "crontab", "id")
 NOW = int(time.time())                  # one time for both versions
 HOST = "testhost"
-Output = Tuple[bytes, bytes, bytes, bytes, bytes, bytes]
-# findings (as Bash's FINDINGS file), body, skipped, appendix, domains to shorten (DOMAINS), web roots (WEBROOTS)
+Output = Tuple[bytes, bytes, bytes, bytes, bytes, bytes, bytes]
+# findings (as Bash's FINDINGS file), body, skipped, appendix, domains to shorten (DOMAINS), web roots (WEBROOTS),
+# package inventory (INVENTORY)
+PARTS = 7
 Data = Union[str, bytes]
 
 BATCH = r'''
@@ -47,6 +52,7 @@ sysglob() { local p; G=(); for p in "$SYSROOT"$1; do G+=("${p#"$SYSROOT"}"); don
 [[ -n "$PATCH" ]] && for f in "$FN" $PATCH_ALSO; do eval "$(declare -f "$f" | sed -E "$PATCH")"; done
 fake() {
   local IFS=_ k; k="$*"; k="${k//[^A-Za-z0-9._-]/_}"
+  ((${#k} > 200)) && k="${k:0:100}_$(printf '%s' "$k" | md5sum | cut -c1-32)"
   [[ -f "$S/run/$k" ]] || return 1
   cat "$S/run/$k"; return "$(cat "$S/rc/$k" 2>/dev/null || echo 0)"
 }
@@ -56,18 +62,20 @@ for S; do
   C=""; [[ -d "$S/collected" ]] && C="$S/collected"
   SYSROOT=""; [[ -d "$S/root" ]] && SYSROOT="$S/root"
   OS_ID=""; OS_VERSION=""; OS_NAME=""; OS_CODENAME=""
-  CRON_JOBS=0; reset_state; : > "$APPENDIX"; : > "$DOMAINS"; WEBROOTS=(); rm -f "$TMPD/sshd.txt" "$TMPD/nginx.txt"
+  CRON_JOBS=0; reset_state; : > "$APPENDIX"; : > "$DOMAINS"; : > "$INVENTORY"; WEBROOTS=()
+  rm -f "$TMPD/sshd.txt" "$TMPD/nginx.txt"; NO_CONTAINERS=0; [[ -f "$S/no_containers" ]] && NO_CONTAINERS=1
   [[ -f "$S/detect_ssh" ]] && detect_ssh_ports; [[ -f "$S/ask_shares" ]] && ask_shares
   "$FN" 2>/dev/null; close_section
   cat "$FINDINGS"; printf '%s' "$SEP"; cat "$BODY"; printf '%s' "$SEP"; cat "$SKIPPED"; printf '%s' "$SEP"
   cat "$APPENDIX"; printf '%s' "$SEP"; cat "$DOMAINS"; printf '%s' "$SEP"
-  for w in "${WEBROOTS[@]}"; do printf '%s\n' "$w"; done; printf '%s' "$SEP"
+  for w in "${WEBROOTS[@]}"; do printf '%s\n' "$w"; done; printf '%s' "$SEP"; cat "$INVENTORY"; printf '%s' "$SEP"
 done
 '''
 
 
 def key(cmd: Sequence[str]) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]", "_", "_".join(cmd))
+    k = re.sub(r"[^A-Za-z0-9._-]", "_", "_".join(cmd))
+    return k if len(k) <= 200 else k[:100] + "_" + hashlib.md5(k.encode()).hexdigest()
 
 
 def write(path: Path, data: Data) -> None:
@@ -147,13 +155,14 @@ class Scenario:
             lib_section("05-network").detect_ssh_ports(ctx)
         if (self.d / "ask_shares").is_file():
             ctx.ask_shares()
+        ctx.no_containers = (self.d / "no_containers").is_file()
         section(r, ctx)
         r.close_section()
         enc = lambda s: s.encode("utf-8", "surrogateescape")   # noqa: E731
         return (enc("".join(f"{f.level}\t{f.section}\t{f.text}\n" for f in r.findings)),
                 enc("".join(line + "\n" for line in r.body)), enc("".join(s + "\n" for s in r.skipped_list)),
                 enc("".join(line + "\n" for line in r.appendix)), enc("".join(d + "\n" for d in ctx.domains)),
-                enc("".join(w + "\n" for w in ctx.webroots)))
+                enc("".join(w + "\n" for w in ctx.webroots)), enc("".join(x + "\n" for x in ctx.inventory)))
 
 
 class Scenarios:
@@ -187,8 +196,8 @@ class Scenarios:
                    "FIXED_NOW": str(NOW), "FIXED_HOST": HOST}
             out = bash(BATCH, lang, fn, sep.decode(), *(str(s.d) for s in chunk), env_extra=env, timeout=600)
             parts = out.split(sep)[:-1]
-            assert len(parts) == 6 * len(chunk), (len(parts), len(chunk))
-            return [tuple(parts[6 * i:6 * i + 6]) for i in range(len(chunk))]   # type: ignore[misc]
+            assert len(parts) == PARTS * len(chunk), (len(parts), len(chunk))
+            return [tuple(parts[PARTS * i:PARTS * (i + 1)]) for i in range(len(chunk))]   # type: ignore[misc]
 
         chunks = [todo[i::jobs] for i in range(jobs)]   # every jobs-th: each chunk gets a share of every kind
         with ThreadPoolExecutor(jobs) as pool:
