@@ -104,6 +104,7 @@ class Context:
     share_wait: float = SHARE_WAIT
     extra_path: Sequence[str] = ()
     ssh_ports: List[str] = field(default_factory=lambda: ["22"])     # as ss prints ports: text
+    domains: List[str] = field(default_factory=list)   # of this server's sites and certificates: always shortened
     docker_api_ports: Optional[List[str]] = None                    # None: read from Docker's configuration
     # network shares, filled by ask_shares
     share_mounts: List[str] = field(default_factory=list)

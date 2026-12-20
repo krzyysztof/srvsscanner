@@ -8,8 +8,9 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence, Tuple
 
+from .anon import Anonymization, mask_ips, mask_name, md_masks, redact_secrets, strip_ctl
 from .texts import Texts
 
 LEVELS = ("CRIT", "WARN", "INFO", "OK")
@@ -38,52 +39,6 @@ def code(s: str) -> str:
 def cell(s: str) -> str:
     """md, and "|" escaped: a table cell. Empty → "—"."""
     return md(s).replace("|", "\\|") or "—"
-
-
-_CTL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\udc80-\udcff]")
-
-
-def strip_ctl(s: str) -> str:
-    """Terminal control characters out: C0 except tab and newline, DEL, C1, and bytes that are not UTF-8 (read with
-    errors="surrogateescape", they are U+DC80–U+DCFF here)."""
-    return _CTL.sub("", s)
-
-
-def mask_name(s: str) -> str:
-    return (s[:3] if len(s) > 3 else s[:1]) + "***"
-
-
-# IPs without the last part (0.0.0.0 and 127.x stay: they tell who can connect). The same rules as mask_ips in
-# core.sh, in the same order; the IPv4 rule runs twice, because each match takes the character after it.
-# Replacements use \g<N>: Python would read "\1127" as the octal character \112.
-_IP3 = r"([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})"
-_AFTER = r"([^0-9A-Za-z.~+_-]|\.([^0-9A-Za-z]|$)|$)"
-_IP_RULES = [
-    (r"(^|[^0-9.])0\.0\.0\.0([^0-9.]|$)", r"\g<1>QQZEROQQ\g<2>"),
-    (r"(^|[^0-9.])127\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})([^0-9.]|$)",
-     r"\g<1>127QQDOTQQ\g<2>QQDOTQQ\g<3>QQDOTQQ\g<4>\g<5>"),
-    (r"(^|[^0-9A-Za-z.:~+_-])" + _IP3 + r"\.[0-9]{1,3}-" + _IP3 + r"\.[0-9]{1,3}([^0-9A-Za-z.~+_-]|$)",
-     r"\g<1>\g<2>.x-\g<3>.x\g<4>"),
-    (r"([A-Za-z]:)" + _IP3 + r"\.[0-9]{1,3}" + _AFTER, r"\g<1>\g<2>.x\g<3>"),
-    (r"(^|[^0-9A-Za-z.:~+_-])" + _IP3 + r"\.[0-9]{1,3}" + _AFTER, r"\g<1>\g<2>.x\g<3>"),
-    (r"(^|[^0-9A-Za-z.:~+_-])" + _IP3 + r"\.[0-9]{1,3}" + _AFTER, r"\g<1>\g<2>.x\g<3>"),
-    (r"(^|[^0-9a-fA-F:])([23][0-9a-fA-F]{3}):([0-9a-fA-F]{1,4}):[0-9a-fA-F:]*[0-9a-fA-F]", r"\g<1>\g<2>:\g<3>:x::"),
-    (r"(^|[^0-9a-fA-F:])([fF][eE][89abAB][0-9a-fA-F]):[0-9a-fA-F:]*[0-9a-fA-F]", r"\g<1>\g<2>::x"),
-    (r"(^|[^0-9a-fA-F:])([fF][cdCD][0-9a-fA-F]{2}):[0-9a-fA-F:]*[0-9a-fA-F]", r"\g<1>\g<2>:x::"),
-    (r"(::[fF]{4}:)" + _IP3 + r"\.[0-9]{1,3}([^0-9A-Za-z.~+_-]|$)", r"\g<1>\g<2>.x\g<3>"),
-    (r"QQZEROQQ", "0.0.0.0"),
-    (r"QQDOTQQ", "."),
-]
-_IP_RULES_C = [(re.compile(p), r) for p, r in _IP_RULES]
-
-
-def mask_ips(text: str) -> str:
-    lines = []
-    for line in text.split("\n"):   # as sed: line by line, so ^ and $ are a line's ends
-        for rx, rep in _IP_RULES_C:
-            line = rx.sub(rep, line)
-        lines.append(line)
-    return "\n".join(lines)
 
 
 @dataclass
@@ -158,11 +113,15 @@ class Report:
     def counts_line(self) -> str:
         return " · ".join(f"{self.t('lvl_' + lv)}: {self.count(lv)}" for lv in LEVELS)
 
-    def build(self, host: str, scanner: str, full: bool, seconds: int, notice: str) -> str:
-        """The finished Markdown: header, summary, sections. IPs shortened, control characters removed."""
+    def build(self, host: str, scanner: str, full: bool, seconds: int, notice: str,
+              anon: Optional[Anonymization] = None) -> Tuple[str, List[str]]:
+        """The finished Markdown, and the CRIT and WARN lines for the terminal — in build_report's order: control
+        characters out first (one could split a secret or an IP), IPs shortened, then the secret filter and the
+        anonymization over the whole text (the domains found in it are shortened everywhere)."""
         self.close_section()
         self.section = ""
         t = self.t
+        findings = [Finding(f.level, strip_ctl(f.section), strip_ctl(f.text)) for f in self.findings]
         head = [
             f"# {t('report_title', mask_name(host))}", "",
             "| | |", "| --- | --- |",
@@ -175,15 +134,16 @@ class Report:
             f"**{self.counts_line()}**",
         ]
         for lv in LEVELS:
-            items = [f"- {f.text} _({f.section})_" for f in self.findings if f.level == lv]
+            items = [f"- {f.text} _({f.section})_" for f in findings if f.level == lv]
             if items:
-                head += ["", f"### {t('lvl_' + lv)}", "", *(mask_ips(i) for i in items)]
+                head += ["", f"### {t('lvl_' + lv)}", "", mask_ips("\n".join(items))]
         if self.skipped_list:
-            head += ["", f"### {t('skipped_title')}", "", *(f"- {s}" for s in self.skipped_list)]
-        text = "\n".join(head) + "\n" + mask_ips("\n".join(self.body)) + "\n"
-        return strip_ctl(text)
-
-    def terminal_summary(self) -> List[str]:
-        """CRIT and WARN lines for the terminal: as plain text (escapes back off), IPs shortened."""
-        return [strip_ctl(mask_ips(f"  [{self.t('lvl_' + f.level)}] " + md_plain(f.text)))
-                for f in self.findings if f.level in ("CRIT", "WARN")]
+            head += ["", f"### {t('skipped_title')}", ""]
+            head += ["- " + line for s in self.skipped_list for line in strip_ctl(s).split("\n")]   # as sed 's/^/- /'
+        body = strip_ctl("".join(line + "\n" for line in self.body))
+        raw = "\n".join(head) + "\n" + mask_ips(body)
+        sed = (anon or Anonymization(host)).sed(raw)
+        text = sed.run(md_masks(redact_secrets(raw)))
+        lines = "".join(f"  [{t('lvl_' + f.level)}] {f.text}\n" for f in findings if f.level in ("CRIT", "WARN"))
+        summary = sed.run(redact_secrets(mask_ips(md_plain(lines))))
+        return text, summary.split("\n")[:-1]

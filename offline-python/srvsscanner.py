@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from scanner import VERSION  # noqa: E402
+from scanner.anon import anonymization  # noqa: E402
 from scanner.context import Context  # noqa: E402
 from scanner.report import Report  # noqa: E402
 from scanner.sections import prepare, run_sections  # noqa: E402
@@ -29,10 +30,10 @@ LANG_DIR = HERE.parent / "offline" / "lang"
 
 # Texts of the version in progress only: the shared language files stay as the Bash version uses them.
 NOTICE = {
-    "en": "> Python version in progress: not every section is ported yet, nor the secret filter and the shortening "
-          "of domains and account names — this report is for comparing with the Bash version, not for sharing.",
-    "pl": "> Wersja w Pythonie w budowie: nie wszystkie sekcje są jeszcze przeniesione, filtr sekretów i skracanie "
-          "domen oraz nazw kont też nie — ten raport służy do porównania z wersją w Bashu, nie do przekazywania dalej.",
+    "en": "> Python version in progress: not every section is ported yet — this report is for comparing with the "
+          "Bash version, not for sharing.",
+    "pl": "> Wersja w Pythonie w budowie: nie wszystkie sekcje są jeszcze przeniesione — ten raport służy do "
+          "porównania z wersją w Bashu, nie do przekazywania dalej.",
 }
 
 
@@ -59,14 +60,15 @@ def main(argv: list) -> int:
     prepare(ctx)
     run_sections(report, ctx)
 
-    text = report.build(host=host, scanner=f"srvsscanner.py {VERSION}", full=collected is not None,
-                        seconds=int(time.time() - start), notice=NOTICE.get(t.code, NOTICE["en"]))
+    text, summary = report.build(host=host, scanner=f"srvsscanner.py {VERSION}", full=collected is not None,
+                                 seconds=int(time.time() - start), notice=NOTICE.get(t.code, NOTICE["en"]),
+                                 anon=anonymization(ctx, host))
     fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(text)
     os.chmod(args.output, 0o600)
 
-    print("", f"{report.counts_line()}", *report.terminal_summary(), f"Report: {args.output}", sep="\n",
+    print("", f"{report.counts_line()}", *summary, f"Report: {args.output}", sep="\n",
           file=sys.stderr)
     return 0
 

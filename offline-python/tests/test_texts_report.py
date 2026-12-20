@@ -7,7 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scanner.report import Report, cell, mask_ips, md, strip_ctl  # noqa: E402
+from scanner.anon import mask_ips, strip_ctl  # noqa: E402
+from scanner.report import Report, cell, md  # noqa: E402
 from scanner.texts import Texts, parse_lang, printf  # noqa: E402
 from tests.bashref import LANG_DIR, bash  # noqa: E402
 
