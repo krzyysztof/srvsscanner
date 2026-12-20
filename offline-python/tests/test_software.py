@@ -116,7 +116,7 @@ class SoftwareChecks(unittest.TestCase):
             with tempfile.TemporaryDirectory() as project:
                 Path(project, "go.mod").write_text("module example.com/x\n\ngo 1.99\n")
                 os.chdir(project)
-                findings, body, _, _ = (x.decode() for x in s.python(software.section_software))
+                findings, body, *_ = (x.decode() for x in s.python(software.section_software))
             self.assertIn("cwd=/ gotoolchain=local", calls.read_text())
             self.assertIn("| go | go version go1.22.0 linux/amd64 |", body)
             self.assertIn("INFO\t3. Software\tNot from apt (update manually): go", findings)

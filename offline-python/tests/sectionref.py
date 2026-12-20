@@ -7,6 +7,7 @@ A scenario is a directory:
   rc/KEY       … and its exit status (default 0). A command without run/KEY prints nothing and fails (1).
   has/NAME     "1" or "0": whether has NAME finds it (none: as on this machine)
   bin/         programs that command -v finds (only these; none: as on this machine)
+  detect_ssh   (a file) detect_ssh_ports before the section, as main does (it copies sshd.txt for section 6)
   ask_shares   (a file) ask the network shares before the section, as main does (df must be one of the commands)
 The commands systemctl, getent, crontab and id are always the scenario's, and those a test adds (Scenarios(faked=…)).
 t (the time limit) runs them without one: a time limit that ran out is rc/KEY 124. Bash runs the scenarios in a few
@@ -24,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
+from lib import section as lib_section
 from lib.context import DEFAULT_TIMEOUT, Context, Result, command_v
 from lib.report import Report
 from lib.texts import Texts
@@ -32,7 +34,8 @@ from tests.bashref import GNU, LANG_DIR, bash
 FAKED = ("systemctl", "getent", "crontab", "id")
 NOW = int(time.time())                  # one time for both versions
 HOST = "testhost"
-Output = Tuple[bytes, bytes, bytes, bytes]   # findings (as Bash's FINDINGS file), body, skipped, appendix
+Output = Tuple[bytes, bytes, bytes, bytes, bytes, bytes]
+# findings (as Bash's FINDINGS file), body, skipped, appendix, domains to shorten (DOMAINS), web roots (WEBROOTS)
 Data = Union[str, bytes]
 
 BATCH = r'''
@@ -41,7 +44,7 @@ NOW="$FIXED_NOW"; HOST="$FIXED_HOST"
 t() { shift; "$@" < /dev/null; }   # the scenario's commands are functions, which timeout cannot run
 # sysglob PATTERN: the files PATTERN finds under SYSROOT, as G=(…) without SYSROOT (for PATCH)
 sysglob() { local p; G=(); for p in "$SYSROOT"$1; do G+=("${p#"$SYSROOT"}"); done; }
-[[ -n "$PATCH" ]] && eval "$(declare -f "$FN" | sed -E "$PATCH")"
+[[ -n "$PATCH" ]] && for f in "$FN" $PATCH_ALSO; do eval "$(declare -f "$f" | sed -E "$PATCH")"; done
 fake() {
   local IFS=_ k; k="$*"; k="${k//[^A-Za-z0-9._-]/_}"
   [[ -f "$S/run/$k" ]] || return 1
@@ -53,10 +56,12 @@ for S; do
   C=""; [[ -d "$S/collected" ]] && C="$S/collected"
   SYSROOT=""; [[ -d "$S/root" ]] && SYSROOT="$S/root"
   OS_ID=""; OS_VERSION=""; OS_NAME=""; OS_CODENAME=""
-  CRON_JOBS=0; reset_state; : > "$APPENDIX"; [[ -f "$S/ask_shares" ]] && ask_shares
+  CRON_JOBS=0; reset_state; : > "$APPENDIX"; : > "$DOMAINS"; WEBROOTS=(); rm -f "$TMPD/sshd.txt" "$TMPD/nginx.txt"
+  [[ -f "$S/detect_ssh" ]] && detect_ssh_ports; [[ -f "$S/ask_shares" ]] && ask_shares
   "$FN" 2>/dev/null; close_section
   cat "$FINDINGS"; printf '%s' "$SEP"; cat "$BODY"; printf '%s' "$SEP"; cat "$SKIPPED"; printf '%s' "$SEP"
-  cat "$APPENDIX"; printf '%s' "$SEP"
+  cat "$APPENDIX"; printf '%s' "$SEP"; cat "$DOMAINS"; printf '%s' "$SEP"
+  for w in "${WEBROOTS[@]}"; do printf '%s\n' "$w"; done; printf '%s' "$SEP"
 done
 '''
 
@@ -138,6 +143,8 @@ class Scenario:
     def python(self, section: Callable[[Report, Context], None], lang: str = "en") -> Output:
         r = Report(Texts(LANG_DIR, lang))
         ctx = self.context()
+        if (self.d / "detect_ssh").is_file():
+            lib_section("05-network").detect_ssh_ports(ctx)
         if (self.d / "ask_shares").is_file():
             ctx.ask_shares()
         section(r, ctx)
@@ -145,7 +152,8 @@ class Scenario:
         enc = lambda s: s.encode("utf-8", "surrogateescape")   # noqa: E731
         return (enc("".join(f"{f.level}\t{f.section}\t{f.text}\n" for f in r.findings)),
                 enc("".join(line + "\n" for line in r.body)), enc("".join(s + "\n" for s in r.skipped_list)),
-                enc("".join(line + "\n" for line in r.appendix)))
+                enc("".join(line + "\n" for line in r.appendix)), enc("".join(d + "\n" for d in ctx.domains)),
+                enc("".join(w + "\n" for w in ctx.webroots)))
 
 
 class Scenarios:
@@ -166,19 +174,21 @@ class Scenarios:
     def close(self) -> None:
         shutil.rmtree(self.top, ignore_errors=True)
 
-    def bash(self, fn: str, lang: str = "en", patch: str = "", scenarios: Optional[List[Scenario]] = None
-             ) -> List[Output]:
-        """Bash's FN on each scenario. PATCH: a sed -E script for FN's text, e.g. to read /etc under SYSROOT."""
+    def bash(self, fn: str, lang: str = "en", patch: str = "", scenarios: Optional[List[Scenario]] = None,
+             also: Sequence[str] = ()) -> List[Output]:
+        """Bash's FN on each scenario. PATCH: a sed -E script for FN's text, e.g. to read /etc under SYSROOT — and
+        for the functions in ALSO (those FN calls)."""
         todo = self.all if scenarios is None else scenarios
         sep = ("\x1e" + secrets.token_hex(8) + "\x1e").encode()
         jobs = max(1, min(8, os.cpu_count() or 1, len(todo) // 20))
 
         def one(chunk: List[Scenario]) -> List[Output]:
-            env = {"PATCH": patch, "FAKED": " ".join(self.faked), "FIXED_NOW": str(NOW), "FIXED_HOST": HOST}
+            env = {"PATCH": patch, "PATCH_ALSO": " ".join(also), "FAKED": " ".join(self.faked),
+                   "FIXED_NOW": str(NOW), "FIXED_HOST": HOST}
             out = bash(BATCH, lang, fn, sep.decode(), *(str(s.d) for s in chunk), env_extra=env, timeout=600)
             parts = out.split(sep)[:-1]
-            assert len(parts) == 4 * len(chunk), (len(parts), len(chunk))
-            return [tuple(parts[4 * i:4 * i + 4]) for i in range(len(chunk))]   # type: ignore[misc]
+            assert len(parts) == 6 * len(chunk), (len(parts), len(chunk))
+            return [tuple(parts[6 * i:6 * i + 6]) for i in range(len(chunk))]   # type: ignore[misc]
 
         chunks = [todo[i::jobs] for i in range(jobs)]   # every jobs-th: each chunk gets a share of every kind
         with ThreadPoolExecutor(jobs) as pool:

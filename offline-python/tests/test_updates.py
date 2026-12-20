@@ -156,7 +156,7 @@ class UpdatesChecks(unittest.TestCase):
     """What test_updates.sh checks, in the Python version itself."""
 
     def run_updates(self, s: Scenario) -> tuple:
-        findings, body, skipped, appendix = (x.decode() for x in s.python(updates.section_updates))
+        findings, body, skipped, appendix, *_ = (x.decode() for x in s.python(updates.section_updates))
         return "\n".join(f"{x.split(chr(9))[0]}\t{x.split(chr(9))[2]}" for x in findings.splitlines()), body, \
             skipped, appendix
 

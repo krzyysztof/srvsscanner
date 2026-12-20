@@ -238,7 +238,7 @@ class SystemChecks(unittest.TestCase):
         try:
             s = base(ss.new())
             fill(s)
-            findings, body, skipped, _ = (x.decode() for x in s.python(system.section_system))
+            findings, body, skipped, *_ = (x.decode() for x in s.python(system.section_system))
             short = "\n".join(f"{x.split(chr(9))[0]}\t{x.split(chr(9))[2]}" for x in findings.splitlines())
             return short, body, skipped
         finally:
