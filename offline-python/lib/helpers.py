@@ -35,17 +35,19 @@ def yn(t: Callable[..., str], value: str) -> str:
 
 
 _VERSION = re.compile(r"[0-9]+\.[0-9]+")
-_LEAD_SPACE = re.compile(r"^[ \t\n\v\f\r]+")
 
 
 def version_of(text: str) -> str:
-    """A program's --version output → its first line with a version number, without leading blanks, at most 100
-    bytes (cut -c counts bytes)."""
-    for line in lines_of(text):
-        if _VERSION.search(line):
-            s = _LEAD_SPACE.sub("", line)
-            return s.encode("utf-8", "surrogateescape")[:100].decode("utf-8", "surrogateescape")
-    return ""
+    """A program's --version output → its first line with a version number (grep -m1: none if that line is not UTF-8
+    or the output has a NUL), without leading spaces ([[:space:]], as glibc), at most 100 bytes (cut -c counts bytes).
+    """
+    from .sed import ere          # here: lib.shell and lib.sed import this module
+    from .shell import grep_m1
+    line = grep_m1(text, _VERSION)
+    if line is None:
+        return ""
+    s = re.sub(ere("^[[:space:]]+"), "", line)
+    return s.encode("utf-8", "surrogateescape")[:100].decode("utf-8", "surrogateescape")
 
 
 _IEC = ("", "Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "Zi", "Yi", "Ri", "Qi")

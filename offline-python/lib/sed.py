@@ -11,6 +11,7 @@ Where Python's re differs from GNU sed (glibc, C.UTF-8), and what is done about 
   some combining marks and symbols (Ⓐ) as letters, Python does not: there Python finds a boundary and masks more.
 - Lines are kept apart, as in sed: negated classes leave the newline out, [[:space:]] has none, ^ and $ are a
   line's ends, and each rule is run line by line.
+- "." and negated classes take no byte that is not UTF-8 (glibc's regex does not either).
 
 Speed: Python tries a rule from every character, sed's matcher does not. So each rule runs only on the lines with
 one of the texts every match of it must contain (worked out from the rule: "mysql" or "mariadb", "@", "/home/"…).
@@ -26,6 +27,10 @@ from typing import FrozenSet, Iterator, List, Match, Optional, Pattern, Sequence
 # glibc's [[:space:]] in C.UTF-8, without the newline (lines are kept apart)
 _SPACES = " \t\r\f\v\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f\u3000"
 _CLASSES = {"space": _SPACES}
+# Bytes that are not UTF-8, as Python reads them (surrogateescape). glibc's "." and negated classes take none of them
+# (nor a newline).
+NOT_UTF8 = "\udc80-\udcff"
+ANY = f"[^\n{NOT_UTF8}]"
 
 
 @lru_cache(maxsize=None)
@@ -95,7 +100,7 @@ def _bracket(p: str, i: int, icase: bool) -> Tuple[str, int]:
         s = _case(s)
     body = _class_chars(s) + extra.replace("-", "\\-")
     if neg:
-        body += "\n"   # a negated class never takes the newline: matches stay on their line
+        body += "\n" + NOT_UTF8   # never the newline (matches stay on their line), nor a byte that is not UTF-8
     return "[" + ("^" if neg else "") + body + "]", j + 1
 
 
@@ -124,7 +129,10 @@ def _convert(p: str, icase: bool) -> Tuple[str, bool]:
             k = p.index("}", i)
             out.append(p[i:k + 1])
             i = k + 1
-        elif c in "()|*+?^$.":
+        elif c == ".":
+            out.append(ANY)
+            i += 1
+        elif c in "()|*+?^$":
             out.append(c)
             past = past or c == "$"
             i += 1

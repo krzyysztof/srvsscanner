@@ -36,6 +36,20 @@ def code(s: str) -> str:
     return s.replace("\n", " ").replace("`", "'")
 
 
+def fence(lines: Sequence[str]) -> List[str]:
+    """LINES as a code block. A ``` line inside (up to 3 spaces before it) would close it early."""
+    return ["```", *(re.sub(r"^( {0,3})```", r"\1` ``", ln) for ln in lines), "```"]
+
+
+def fence_text(text: str) -> List[str]:
+    """printf '%s' TEXT | block_to: fence on TEXT's lines; when the last one has no newline, the closing ``` goes on
+    it (sed keeps the missing newline)."""
+    if text == "" or text.endswith("\n"):
+        return fence(text.split("\n")[:-1])
+    lines = fence(text.split("\n"))
+    return lines[:-2] + [lines[-2] + "```"]
+
+
 def cell(s: str) -> str:
     """md, and "|" escaped: a table cell. Empty → "—"."""
     return md(s).replace("|", "\\|") or "—"
@@ -52,6 +66,7 @@ class Finding:
 class Report:
     t: Texts
     body: List[str] = field(default_factory=list)
+    appendix: List[str] = field(default_factory=list)
     findings: List[Finding] = field(default_factory=list)
     skipped_list: List[str] = field(default_factory=list)
     section: str = ""
@@ -80,7 +95,20 @@ class Report:
 
     def block(self, lines: Sequence[str]) -> None:
         """A code block. A ``` line inside (up to 3 spaces before it) would close it early."""
-        self.out("```", *(re.sub(r"^( {0,3})```", r"\1` ``", ln) for ln in lines), "```")
+        self.out(*fence(lines))
+
+    def block_text(self, text: str) -> None:
+        """printf '%s' TEXT | block: as block, on TEXT's lines; a last line without a newline gets the closing ```
+        on it, as in the Bash version."""
+        self.out(*fence_text(text))
+
+    # --- appendix ---
+    def appx(self, *lines: str) -> None:
+        self.appendix.extend(lines)
+
+    def appx_block(self, lines: Sequence[str]) -> None:
+        """block_to "$APPENDIX"."""
+        self.appx(*fence(lines))
 
     # --- findings and notes ---
     def finding(self, level: str, key: str, *args: str) -> None:
@@ -142,6 +170,8 @@ class Report:
             head += ["- " + line for s in self.skipped_list for line in strip_ctl(s).split("\n")]   # as sed 's/^/- /'
         body = strip_ctl("".join(line + "\n" for line in self.body))
         raw = "\n".join(head) + "\n" + mask_ips(body)
+        if self.appendix:   # not through mask_ips, as in build_report
+            raw += f"\n## {t('appendix')}\n" + strip_ctl("".join(line + "\n" for line in self.appendix))
         sed = (anon or Anonymization(host)).sed(raw)
         text = sed.run(md_masks(redact_secrets(raw)))
         lines = "".join(f"  [{t('lvl_' + f.level)}] {f.text}\n" for f in findings if f.level in ("CRIT", "WARN"))

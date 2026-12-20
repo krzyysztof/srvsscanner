@@ -105,7 +105,7 @@ class Fail2banChecks(unittest.TestCase):
             ss.close()
 
     def test_nothing_installed(self):
-        findings, body, _ = self.run_f2b(jails="")
+        findings, body, *_ = self.run_f2b(jails="")
         self.assertIn("## 8. Brute-force protection", body)
         self.assertIn("fail2ban not installed.", body)
         self.assertNotIn("| Jail |", body)
@@ -114,16 +114,16 @@ class Fail2banChecks(unittest.TestCase):
         self.assertEqual(self.run_f2b(jails="", sshd=False)[0], "")
 
     def test_jails(self):
-        findings, body, _ = self.run_f2b(f2b="active", jails="sshd|2|57|413\nnginx-http-auth|0|3|12\n")
+        findings, body, *_ = self.run_f2b(f2b="active", jails="sshd|2|57|413\nnginx-http-auth|0|3|12\n")
         self.assertIn("OK\t8. Brute-force protection\tfail2ban protects SSH", findings)
         self.assertNotIn("WARN", findings)
         self.assertIn("fail2ban: **active**", body)
         self.assertIn("| sshd | 2 | 57 | 413 |", body)
         self.assertIn("| nginx-http-auth | 0 | 3 | 12 |", body)
-        findings, _, _ = self.run_f2b(f2b="active", jails="sshd-ddos|0|0|0\nrecidive|1|1|1\n")
+        findings, *_ = self.run_f2b(f2b="active", jails="sshd-ddos|0|0|0\nrecidive|1|1|1\n")
         self.assertIn("WARN\t8. Brute-force protection\tfail2ban has no sshd jail", findings)
         self.assertNotIn("Nothing blocks", findings)
-        findings, _, skipped = self.run_f2b(f2b="active")
+        findings, _, skipped, *_ = self.run_f2b(f2b="active")
         self.assertIn("jails and bans (needs sudo)", skipped)
         self.assertEqual(findings, "")
 

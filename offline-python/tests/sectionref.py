@@ -6,7 +6,11 @@ A scenario is a directory:
   run/KEY      what a command prints — KEY is its words joined by "_", other characters than [A-Za-z0-9._-] as "_";
   rc/KEY       … and its exit status (default 0). A command without run/KEY prints nothing and fails (1).
   has/NAME     "1" or "0": whether has NAME finds it (none: as on this machine)
-The commands systemctl, getent, crontab and id are always the scenario's. Bash runs every scenario in one process.
+  bin/         programs that command -v finds (only these; none: as on this machine)
+  ask_shares   (a file) ask the network shares before the section, as main does (df must be one of the commands)
+The commands systemctl, getent, crontab and id are always the scenario's, and those a test adds (Scenarios(faked=…)).
+t (the time limit) runs them without one: a time limit that ran out is rc/KEY 124. Bash runs the scenarios in a few
+processes; both versions get the same time (NOW) and host name.
 """
 from __future__ import annotations
 
@@ -15,34 +19,44 @@ import re
 import secrets
 import shutil
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
-from lib.context import DEFAULT_TIMEOUT, Context, Result
+from lib.context import DEFAULT_TIMEOUT, Context, Result, command_v
 from lib.report import Report
 from lib.texts import Texts
-from tests.bashref import LANG_DIR, bash
+from tests.bashref import GNU, LANG_DIR, bash
 
 FAKED = ("systemctl", "getent", "crontab", "id")
-Output = Tuple[bytes, bytes, bytes]   # findings (as Bash's FINDINGS file), body, skipped
+NOW = int(time.time())                  # one time for both versions
+HOST = "testhost"
+Output = Tuple[bytes, bytes, bytes, bytes]   # findings (as Bash's FINDINGS file), body, skipped, appendix
 Data = Union[str, bytes]
 
 BATCH = r'''
 LANG_CODE="$1"; FN="$2"; SEP="$3"; shift 3; load_lang
+NOW="$FIXED_NOW"; HOST="$FIXED_HOST"
+t() { shift; "$@" < /dev/null; }   # the scenario's commands are functions, which timeout cannot run
+# sysglob PATTERN: the files PATTERN finds under SYSROOT, as G=(…) without SYSROOT (for PATCH)
+sysglob() { local p; G=(); for p in "$SYSROOT"$1; do G+=("${p#"$SYSROOT"}"); done; }
 [[ -n "$PATCH" ]] && eval "$(declare -f "$FN" | sed -E "$PATCH")"
 fake() {
   local IFS=_ k; k="$*"; k="${k//[^A-Za-z0-9._-]/_}"
   [[ -f "$S/run/$k" ]] || return 1
   cat "$S/run/$k"; return "$(cat "$S/rc/$k" 2>/dev/null || echo 0)"
 }
-for c in systemctl getent crontab id; do eval "$c() { fake $c \"\$@\"; }"; done
+for c in $FAKED; do eval "$c() { fake $c \"\$@\"; }"; done
 has() { [[ -f "$S/has/$1" ]] && { [[ "$(cat "$S/has/$1")" == 1 ]]; return; }; command -v "$1" >/dev/null 2>&1; }
 for S; do
   C=""; [[ -d "$S/collected" ]] && C="$S/collected"
   SYSROOT=""; [[ -d "$S/root" ]] && SYSROOT="$S/root"
-  CRON_JOBS=0; reset_state; "$FN" 2>/dev/null; close_section
+  OS_ID=""; OS_VERSION=""; OS_NAME=""; OS_CODENAME=""
+  CRON_JOBS=0; reset_state; : > "$APPENDIX"; [[ -f "$S/ask_shares" ]] && ask_shares
+  "$FN" 2>/dev/null; close_section
   cat "$FINDINGS"; printf '%s' "$SEP"; cat "$BODY"; printf '%s' "$SEP"; cat "$SKIPPED"; printf '%s' "$SEP"
+  cat "$APPENDIX"; printf '%s' "$SEP"
 done
 '''
 
@@ -59,8 +73,9 @@ def write(path: Path, data: Data) -> None:
 class Scenario:
     """A scenario directory, filled by its methods. Remove the whole lot with Scenarios.close()."""
 
-    def __init__(self, d: Path):
+    def __init__(self, d: Path, faked: Sequence[str] = FAKED):
         self.d = d
+        self.faked = tuple(faked)
 
     def command(self, cmd: Sequence[str], out: Data = "", rc: int = 0) -> "Scenario":
         write(self.d / "run" / key(cmd), out)
@@ -87,16 +102,23 @@ class Scenario:
             write(r / name.lstrip("/"), data)
         return r
 
+    def program(self, name: str, script: str) -> Path:
+        """A program in bin/ (found by command -v): a shell script."""
+        f = self.d / "bin" / name
+        write(f, "#!/bin/sh\n" + script)
+        f.chmod(0o755)
+        return f
+
     # --- Python ---
     def context(self) -> Context:
         c, r = self.d / "collected", self.d / "root"
-        ctx = Context(collected=c if c.is_dir() else None, sysroot=str(r) if r.is_dir() else "")
+        ctx = Context(collected=c if c.is_dir() else None, sysroot=str(r) if r.is_dir() else "", now=NOW, host=HOST,
+                      extra_path=[GNU] if GNU else [])
         real_has = ctx.has
 
-        def run(cmd: Sequence[str], timeout: Optional[float] = DEFAULT_TIMEOUT,
-                merge_stderr: bool = False) -> Result:
-            if cmd[0] not in FAKED:
-                return Context.run(ctx, cmd, timeout=timeout, merge_stderr=merge_stderr)
+        def run(cmd: Sequence[str], timeout: Optional[float] = DEFAULT_TIMEOUT, **kw) -> Result:
+            if cmd[0] not in self.faked:
+                return Context.run(ctx, cmd, timeout=timeout, **kw)
             f = self.d / "run" / key(cmd)
             if not f.is_file():
                 return Result(1, "")
@@ -105,32 +127,39 @@ class Scenario:
 
         def has(name: str) -> bool:
             h = self.d / "has" / name
-            return h.read_text() == "1" if h.is_file() else (name in FAKED or real_has(name))
+            return h.read_text() == "1" if h.is_file() else (name in self.faked or real_has(name))
 
         ctx.run = run          # type: ignore[method-assign]
         ctx.has = has          # type: ignore[method-assign]
+        if (self.d / "bin").is_dir():
+            ctx.which = lambda name: command_v(name, str(self.d / "bin"))   # type: ignore[method-assign]
         return ctx
 
     def python(self, section: Callable[[Report, Context], None], lang: str = "en") -> Output:
         r = Report(Texts(LANG_DIR, lang))
-        section(r, self.context())
+        ctx = self.context()
+        if (self.d / "ask_shares").is_file():
+            ctx.ask_shares()
+        section(r, ctx)
         r.close_section()
         enc = lambda s: s.encode("utf-8", "surrogateescape")   # noqa: E731
         return (enc("".join(f"{f.level}\t{f.section}\t{f.text}\n" for f in r.findings)),
-                enc("".join(line + "\n" for line in r.body)), enc("".join(s + "\n" for s in r.skipped_list)))
+                enc("".join(line + "\n" for line in r.body)), enc("".join(s + "\n" for s in r.skipped_list)),
+                enc("".join(line + "\n" for line in r.appendix)))
 
 
 class Scenarios:
     """Scenario directories under one temporary directory."""
 
-    def __init__(self) -> None:
+    def __init__(self, faked: Sequence[str] = FAKED) -> None:
         self.top = Path(tempfile.mkdtemp())
         self.all: List[Scenario] = []
+        self.faked = tuple(faked)
 
     def new(self) -> Scenario:
         d = self.top / str(len(self.all))
         d.mkdir()
-        s = Scenario(d)
+        s = Scenario(d, self.faked)
         self.all.append(s)
         return s
 
@@ -145,11 +174,11 @@ class Scenarios:
         jobs = max(1, min(8, os.cpu_count() or 1, len(todo) // 20))
 
         def one(chunk: List[Scenario]) -> List[Output]:
-            out = bash(BATCH, lang, fn, sep.decode(), *(str(s.d) for s in chunk), env_extra={"PATCH": patch},
-                       timeout=600)
+            env = {"PATCH": patch, "FAKED": " ".join(self.faked), "FIXED_NOW": str(NOW), "FIXED_HOST": HOST}
+            out = bash(BATCH, lang, fn, sep.decode(), *(str(s.d) for s in chunk), env_extra=env, timeout=600)
             parts = out.split(sep)[:-1]
-            assert len(parts) == 3 * len(chunk), (len(parts), len(chunk))
-            return [(parts[3 * i], parts[3 * i + 1], parts[3 * i + 2]) for i in range(len(chunk))]
+            assert len(parts) == 4 * len(chunk), (len(parts), len(chunk))
+            return [tuple(parts[4 * i:4 * i + 4]) for i in range(len(chunk))]   # type: ignore[misc]
 
         chunks = [todo[i::jobs] for i in range(jobs)]   # every jobs-th: each chunk gets a share of every kind
         with ThreadPoolExecutor(jobs) as pool:

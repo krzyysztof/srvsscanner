@@ -2,9 +2,9 @@
 
 **English** · [Polski](#polski)
 
-The offline scanner in Python, ported from the Bash version section by section. Ported so far: **sections 4, 5, 7,
-8 and 13** (services, network & firewall, accounts, brute-force protection, cron); the Bash version in `../offline/`
-stays the real scanner until the switch.
+The offline scanner in Python, ported from the Bash version section by section. Ported so far: **sections 1–5, 7,
+8, 13 and 14** (system, updates, software, services, network & firewall, accounts, brute-force protection, cron,
+hardening); the Bash version in `../offline/` stays the real scanner until the switch.
 
 Laid out as the Bash version: `lib/` holds one file per section, numbered in the report's order (`lib/05-network.py`
 beside `../offline/lib/05-network.sh`), and the shared parts.
@@ -48,23 +48,23 @@ cd offline-python && python3 -m unittest discover -s tests -t .
 
 They run the Bash engine too (`../tests/lib.sh`) and compare: every text in `en` and `pl`, IP shortening, table
 cells, the helpers of `core.sh`, commands with a time limit, dates, network shares, section 5 on 11 scenarios from
-`../tests/test_network.sh`, sections 4, 7, 8 and 13 on their Bash tests' scenarios and hundreds of generated ones
-each, the secret filter and the anonymization on thousands of generated lines (every rule fires), and a whole report
-put together by both — byte for byte. Where the system's coreutils are not GNU's (Ubuntu 26.04: uutils),
+`../tests/test_network.sh`, sections 1–4, 7, 8, 13 and 14 on their Bash tests' scenarios and hundreds of generated
+ones each, the secret filter and the anonymization on thousands of generated lines (every rule fires), and a whole
+report put together by both — byte for byte. Where the system's coreutils are not GNU's (Ubuntu 26.04: uutils),
 the Bash side uses the GNU ones installed beside them (`gnucut`, `gnudate`…), as on the servers.
 
 ### Not ported yet
 
-Sections 1–3, 6, 9–12 and 14 (so this report is for comparing, not for sharing), the appendix with packages, the
-HTML page, starting the collector with sudo.
+Sections 6 and 9–12 (so this report is for comparing, not for sharing), the list of all packages in the appendix,
+the HTML page, starting the collector with sudo.
 
 ---
 
 ## Polski
 
-Skaner offline w Pythonie, przenoszony z wersji w Bashu sekcja po sekcji. Na razie przeniesione są **sekcje 4, 5, 7,
-8 i 13** (usługi, sieć i firewall, konta, ochrona przed zgadywaniem haseł, cron); do przełączenia prawdziwym skanerem
-zostaje wersja w Bashu w `../offline/`.
+Skaner offline w Pythonie, przenoszony z wersji w Bashu sekcja po sekcji. Na razie przeniesione są **sekcje 1–5, 7,
+8, 13 i 14** (system, aktualizacje, oprogramowanie, usługi, sieć i firewall, konta, ochrona przed zgadywaniem haseł,
+cron, utwardzenie systemu); do przełączenia prawdziwym skanerem zostaje wersja w Bashu w `../offline/`.
 
 Układ jak w wersji w Bashu: w `lib/` jest po jednym pliku na sekcję, ponumerowanym w kolejności raportu
 (`lib/05-network.py` obok `../offline/lib/05-network.sh`), oraz części wspólne.
@@ -108,12 +108,12 @@ cd offline-python && python3 -m unittest discover -s tests -t .
 
 Uruchamiają też silnik w Bashu (`../tests/lib.sh`) i porównują: wszystkie teksty `en` i `pl`, skracanie IP, komórki
 tabel, funkcje pomocnicze z `core.sh`, komendy z limitem czasu, daty, udziały sieciowe, sekcję 5 na 11 scenariuszach
-z `../tests/test_network.sh`, sekcje 4, 7, 8 i 13 na scenariuszach z ich testów w Bashu i setkach wygenerowanych,
-filtr sekretów i anonimizację na tysiącach wygenerowanych linii (każda reguła zadziała) oraz cały raport złożony
-przez obie wersje — bajt w bajt. Gdzie coreutils systemu nie są GNU (Ubuntu 26.04: uutils), strona Basha
+z `../tests/test_network.sh`, sekcje 1–4, 7, 8, 13 i 14 na scenariuszach z ich testów w Bashu i setkach
+wygenerowanych, filtr sekretów i anonimizację na tysiącach wygenerowanych linii (każda reguła zadziała) oraz cały
+raport złożony przez obie wersje — bajt w bajt. Gdzie coreutils systemu nie są GNU (Ubuntu 26.04: uutils), strona Basha
 używa wersji GNU zainstalowanych obok (`gnucut`, `gnudate`…), tak jak na serwerach.
 
 ### Jeszcze nieprzeniesione
 
-Sekcje 1–3, 6, 9–12 i 14 (dlatego ten raport służy do porównania, nie do przekazywania dalej), załącznik
-z pakietami, strona HTML, uruchamianie kolektora przez sudo.
+Sekcje 6 i 9–12 (dlatego ten raport służy do porównania, nie do przekazywania dalej), lista wszystkich pakietów
+w załączniku, strona HTML, uruchamianie kolektora przez sudo.

@@ -75,11 +75,11 @@ class ServicesChecks(unittest.TestCase):
         try:
             s = systemctl_scenario(ss.new(), "ssh.service loaded active running x\ncron.service loaded active\n",
                                    "nginx.service loaded failed failed x\n", TIMER_LINES[1] + "\n")
-            findings, body, _ = (x.decode() for x in s.python(section_services))
+            findings, body, *_ = (x.decode() for x in s.python(section_services))
             self.assertIn("Running services (2):\n\n```\ncron.service\nssh.service\n```", body)
             self.assertIn("WARN\t4. Services\tFailed unit: nginx.service", findings)
             self.assertIn("### Timers\n\n```\napt-daily.timer -> apt-daily.service\n```", body)
-            _, _, skipped = ss.new().has("systemctl", False).python(section_services)
+            _, _, skipped, *_ = ss.new().has("systemctl", False).python(section_services)
             self.assertEqual(skipped, b"4. Services \xe2\x80\x94 no systemd\n")
         finally:
             ss.close()

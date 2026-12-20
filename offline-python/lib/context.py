@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import signal
 import subprocess
 import time
@@ -15,6 +14,7 @@ from typing import Dict, List, Optional, Sequence, Set
 
 from .helpers import parse_date, tdiv
 from .report import Report, md
+from .shell import cmdsub, read_lines, read_ws
 
 SBIN_DIRS = ("/usr/local/sbin", "/usr/sbin", "/sbin")   # Debian's PATH for normal users has none of them
 SHARE_WAIT = 10.0      # seconds a network share has to answer df; one that does not is skipped everywhere
@@ -55,15 +55,15 @@ def _signal_group(p: subprocess.Popen, sig: int) -> None:
 
 
 def run(cmd: Sequence[str], timeout: Optional[float] = DEFAULT_TIMEOUT, merge_stderr: bool = False,
-        env: Optional[Dict[str, str]] = None) -> Result:
+        env: Optional[Dict[str, str]] = None, cwd: Optional[str] = None) -> Result:
     """CMD with no input and a time limit, as "timeout -k 3 SECONDS CMD </dev/null" (t in core.sh): when the limit
     runs out, its whole process group gets TERM, and KILL 3 s later. stderr is dropped, or with MERGE_STDERR joins
     the output (2>&1). rc as timeout's and the shell's: 124 the limit ran out, 137 KILL was needed, 127 no such
-    command, 126 cannot be run, 128+N killed by signal N."""
+    command, 126 cannot be run, 128+N killed by signal N. CWD: the directory to start it in."""
     try:
         p = subprocess.Popen(list(cmd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT if merge_stderr else subprocess.DEVNULL,
-                             env=env, start_new_session=True)
+                             env=env, cwd=cwd, start_new_session=True)
     except FileNotFoundError:
         return Result(127, "")
     except OSError:
@@ -83,6 +83,21 @@ def run(cmd: Sequence[str], timeout: Optional[float] = DEFAULT_TIMEOUT, merge_st
     return Result(128 - rc if rc < 0 else rc, _text(out))
 
 
+def command_v(name: str, path: str) -> Optional[str]:
+    """command -v NAME, as Bash searches PATH: the first executable file (an empty entry is the current directory:
+    ./NAME). None executable: the first file that is not a directory — Bash names that one, though it cannot run it
+    (PLAN-PYTHON.md §9)."""
+    first = None
+    for d in path.split(":"):
+        p = (d + ("" if d.endswith("/") else "/") if d else "./") + name
+        if not os.path.exists(p) or os.path.isdir(p):
+            continue
+        if os.access(p, os.X_OK, effective_ids=os.access in os.supports_effective_ids):
+            return p
+        first = first or p
+    return first
+
+
 _OCTAL = re.compile(r"\\(0[0-7]{0,3}|[1-7][0-7]{0,2})")
 
 
@@ -100,12 +115,18 @@ class Context:
     before PATH — only tests set it (fake commands)."""
     collected: Optional[Path] = None
     sysroot: str = ""
+    host: str = ""                                                  # this server's short name (hostname -s)
     now: int = field(default_factory=lambda: int(time.time()))
     share_wait: float = SHARE_WAIT
     extra_path: Sequence[str] = ()
     ssh_ports: List[str] = field(default_factory=lambda: ["22"])     # as ss prints ports: text
     domains: List[str] = field(default_factory=list)   # of this server's sites and certificates: always shortened
     docker_api_ports: Optional[List[str]] = None                    # None: read from Docker's configuration
+    # from /etc/os-release, set by section 1 (OS_ID, OS_VERSION, OS_NAME, OS_CODENAME in the Bash version)
+    os_id: str = ""
+    os_version: str = ""
+    os_name: str = ""
+    os_codename: str = ""
     # network shares, filled by ask_shares
     share_mounts: List[str] = field(default_factory=list)
     share_df: List[str] = field(default_factory=list)
@@ -118,13 +139,16 @@ class Context:
 
     # --- commands ---
     def which(self, name: str) -> Optional[str]:
-        return shutil.which(name, path=self.env["PATH"])
+        return command_v(name, self.env["PATH"])
 
     def has(self, name: str) -> bool:
         return self.which(name) is not None
 
-    def run(self, cmd: Sequence[str], timeout: Optional[float] = DEFAULT_TIMEOUT, merge_stderr: bool = False) -> Result:
-        return run(cmd, timeout=timeout, merge_stderr=merge_stderr, env=self.env)
+    def run(self, cmd: Sequence[str], timeout: Optional[float] = DEFAULT_TIMEOUT, merge_stderr: bool = False,
+            cwd: Optional[str] = None, env_extra: Optional[Dict[str, str]] = None) -> Result:
+        """CMD as run() does it; ENV_EXTRA: variables added to its environment."""
+        env = dict(self.env, **env_extra) if env_extra else self.env
+        return run(cmd, timeout=timeout, merge_stderr=merge_stderr, env=env, cwd=cwd)
 
     # --- collect-root.sh's data ---
     @property
@@ -190,9 +214,8 @@ class Context:
         if self.shares_asked:
             return
         self.shares_asked = True
-        for line in (self.read_sys("/proc/self/mounts") or "").splitlines():
-            f = line.split() + ["", "", ""]
-            fs, mnt, typ = f[0], f[1], f[2]
+        for line in read_lines(self.read_sys("/proc/self/mounts")):   # while read -r fs mnt typ _
+            fs, mnt, typ, _ = read_ws(line, 4)
             if not (":" in fs or (fs.startswith("//") and typ in ("smbfs", "smb3", "cifs"))
                     or typ in ("afs", "auristorfs")):
                 continue
@@ -202,7 +225,7 @@ class Context:
                 self.dead_shares.append(mnt)
             else:
                 self.share_mounts.append(mnt)
-                self.share_df.append("\n".join(r.out.rstrip("\n").split("\n")[1:]).rstrip("\n"))
+                self.share_df.append(cmdsub("\n".join(cmdsub(r.out).split("\n")[1:])))   # $(tail -n +2 <<<"$l")
 
     def dead_share(self, path: str, inside: bool = False) -> Optional[str]:
         """The share that did not answer which PATH lies on; with INSIDE also one inside PATH (a search through PATH

@@ -106,7 +106,7 @@ class AccountsChecks(unittest.TestCase):
                                                      "docker": "docker:x:999:deploy,ci\n", "adm": "adm:x:4:\n"},
                                   {"nopasswd.txt": "deploy ALL=(ALL) NOPASSWD: ALL\n",
                                    "no_password.txt": "guest\n<!--x\n"})
-            findings, body, _ = (x.decode() for x in s.python(section_accounts))
+            findings, body, *_ = (x.decode() for x in s.python(section_accounts))
             findings = "\n".join(f"{x.split(chr(9))[0]}\t{x.split(chr(9))[2]}" for x in findings.splitlines())
             self.assertIn("CRIT\tAccount toor has UID 0", findings)
             self.assertNotIn("Account root has UID 0", findings)
@@ -122,7 +122,7 @@ class AccountsChecks(unittest.TestCase):
             self.assertIn("| adm | — | read system logs |", body)
             self.assertNotIn("| wheel |", body)
 
-            findings, _, skipped = (x.decode() for x in accounts_scenario(ss.new(), PASSWD, {}).python(
+            findings, _, skipped, *_ = (x.decode() for x in accounts_scenario(ss.new(), PASSWD, {}).python(
                 section_accounts))
             self.assertIn("NOPASSWD and passwordless accounts (needs sudo)", skipped)
             self.assertNotIn("sudo without password", findings)

@@ -54,7 +54,7 @@ def main(argv: list) -> int:
     start = time.time()
     t = Texts(LANG_DIR, args.lang)
     host = socket.gethostname().split(".")[0]
-    ctx = Context(collected=collected)
+    ctx = Context(collected=collected, host=host)
     report = Report(t, progress=lambda s: print(f"==> {s}", file=sys.stderr))
     section("05-network").detect_ssh_ports(ctx)   # as main: SSH's ports, then one question to each network share
     ctx.ask_shares()

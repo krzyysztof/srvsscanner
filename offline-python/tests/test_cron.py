@@ -122,7 +122,7 @@ class CronChecks(unittest.TestCase):
             ss.close()
 
     def test_crontabs(self):
-        findings, body, _ = self.run_cron({
+        findings, body, *_ = self.run_cron({
             "deploy": "# comment\n*/5 * * * * php /srv/app/artisan schedule:run > /dev/null 2>&1\n",
             "<!--x": "0 3 * * * /usr/local/bin/backup\n"})
         self.assertIn("**deploy**\n\n```\n*/5 * * * * php /srv/app/artisan schedule:run > /dev/null 2>&1\n```", body)
@@ -132,7 +132,7 @@ class CronChecks(unittest.TestCase):
         self.assertNotIn("**<!--x**", body)
 
     def test_variables(self):
-        _, body, _ = self.run_cron({"deploy": "\n".join([
+        _, body, *_ = self.run_cron({"deploy": "\n".join([
             "SHELL=/bin/bash", "PATH=/usr/local/bin:/usr/bin:/bin", "MAILTO=root", "DB_PASS=FakePass1",
             'BACKUP_TARGET = "s3 bucket FakeName"', "PATHX=FakeValue2", "0 3 * * * /usr/local/bin/backup"]) + "\n"})
         self.assertIn("SHELL=/bin/bash\nPATH=/usr/local/bin:/usr/bin:/bin\nMAILTO=root", body)
@@ -141,7 +141,7 @@ class CronChecks(unittest.TestCase):
         self.assertIn("0 3 * * * /usr/local/bin/backup", body)
 
     def test_lines_glibc_cannot_read_left_out(self):
-        _, body, _ = self.run_cron({"deploy": "0 1 * * * a\n0 2 * * * za\udcbf\udcf3\n0 3 * * * b\n"})
+        _, body, *_ = self.run_cron({"deploy": "0 1 * * * a\n0 2 * * * za\udcbf\udcf3\n0 3 * * * b\n"})
         self.assertIn("```\n0 1 * * * a\n0 3 * * * b\n```", body)
         self.assertTrue(re.search(r"\*\*deploy\*\*", body))
 

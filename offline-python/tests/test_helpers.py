@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import random
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -42,8 +43,19 @@ class HelpersTest(unittest.TestCase):
             "",
             "\t  " + "ł" * 60 + " 1.2\n",    # longer than 100 bytes, cut inside a character
             "v1.2\r\n",
+            "\u3000\u2003 3.4 Unicode spaces\n",          # glibc's [[:space:]]
+            "\u00a0 5.6 no-break space\n",                  # not one
+            "x\n\udce9 1.2 not UTF-8\n  3.4 next\n",        # the first match is not printed: nothing
+            "\udce9 none\n 7.8 after\n",                    # a line that is not UTF-8 and does not match
+            "a\0b 1.2\n3.4\n",                              # NUL: a binary file
+            "\udcff\udcfe 1.2\n",
         ]
-        ref = each('printf "%s" "$v" | version_of', texts)
+        with tempfile.TemporaryDirectory() as d:   # as files: an argument cannot hold a NUL
+            files = []
+            for i, x in enumerate(texts):
+                files.append(str(Path(d) / str(i)))
+                Path(files[-1]).write_bytes(x.encode("utf-8", "surrogateescape"))
+            ref = each('version_of < "$v"', files)
         self.assertEqual([version_of(x) for x in texts], ref)
 
     def test_human(self):
