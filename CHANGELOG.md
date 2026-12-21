@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0
+
+- The scanner is written in Python now (3.8 or newer, standard library only) and gives the same report. Only
+  `collect-root.sh`, the part that runs as root, stays in Bash. Start it with `./srvsscanner.py`; files are at the top
+  of the repository (`lib/`, `lang/`, `collect-root.sh`). The Bash version stays under tags up to `v0.2.2`.
+- Every command it runs has a time limit: one that hangs no longer stops the scan.
+- `/etc/os-release` is read as data, never run.
+- `-d` directories and account names are taken as written (`*` is never expanded).
+- Lockfiles are read by the scanner itself: no separate `python3`.
+- Started as root: `collect-root.sh` is checked like the other files, and Python ignores its environment variables
+  and modules in the current directory.
+- Bytes that are not valid UTF-8 never reach the report.
+
 ## 0.2.2
 
 - An open port that ufw blocks, or opens only to some addresses, is a note, not a warning.

@@ -2,8 +2,9 @@
 
 **English** · [Polski](#polski)
 
-A Bash tool that produces a **security & inventory report** of a Linux server (Ubuntu/Debian)
-as a Markdown file, an HTML page, or both — **without secrets**.
+A tool that produces a **security & inventory report** of a Linux server (Ubuntu/Debian)
+as a Markdown file, an HTML page, or both — **without secrets**. Python 3.8 or newer (Ubuntu 20.04+, Debian 11+),
+standard library only; the short part that runs as root is a Bash script.
 
 It covers:
 - OS support status, pending updates
@@ -21,20 +22,25 @@ The report starts with a summary: **CRITICAL / WARNING / INFO / OK**.
 
 | Path | What |
 |---|---|
-| `offline/srvsscanner.sh` | entry point: options, language, root collector, run order (runs as a normal user) |
-| `offline/lib/` | the engine — `core.sh` (helpers, redaction, anonymization), one file per section (`01-system.sh` … `14-hardening.sh`), `report.sh`, `html.sh` (the HTML page) |
-| `offline/collect-root.sh` | the only part run as root (~175 lines): read-only commands, keeps only what the report needs |
-| `offline/lang/en.sh`, `pl.sh` | report texts (English, Polish) |
+| `srvsscanner.py` | entry point: options, language, root collector, run order, the report (runs as a normal user) |
+| `lib/` | the engine — one file per section (`01-system.py` … `14-hardening.py`), `report.py`, `html.py` (the HTML page), `anon.py` (redaction, anonymization), `context.py` (root data, system files, commands with a time limit) and helpers |
+| `collect-root.sh` | the only part run as root (~310 lines of Bash): read-only commands, keeps only what the report needs |
+| `lang/en.sh`, `pl.sh` | report texts (English, Polish) |
+| `tests/` | tests (`python3 -m unittest`) |
 | `online/` | planned: known-vulnerability (CVE) check |
 
-**Adding a language:** copy `offline/lang/en.sh` to a file named after the language code and translate the values —
+**Adding a language:** copy `lang/en.sh` to a file named after the language code and translate the values —
 no code changes.
+
+The Bash version of the scanner (up to v0.2.2) is under its tags; v0.3.0 gives the same report, now in Python.
 
 ### Usage
 
 ```bash
-./offline/srvsscanner.sh --lang en
+./srvsscanner.py --lang en
 ```
+
+No Python 3 on the server (a minimal Debian): `sudo apt install python3`, or the Bash version from tag `v0.2.2`.
 
 Run it as a normal user, **not with sudo** (it refuses): it starts `collect-root.sh` with `sudo` itself (password asked
 once) and processes everything else without privileges. `--no-root` skips root data; `--from DIR` uses data from
@@ -56,14 +62,17 @@ a summary that links to the sections, in a light or dark theme.
 ### Tests
 
 ```bash
-./tests/run.sh       # all tests
-./tests/run.sh ssh   # only tests/test_ssh.sh
+python3 -m unittest discover -s tests -t .   # all tests
+python3 -m unittest tests.test_ssh           # only tests/test_ssh.py
 ```
 
-Plain bash; the certificate tests need `openssl` (one check also renders a report with python3's `markdown-it`, if
-installed). Every section has its `tests/test_<name>.sh` (all but services), plus `test_cli.sh` and `test_core.sh` for
-the entry point and the engine. They run on fake data only — collect-root.sh output, commands (`docker`, `apt-get`,
-`getent`…) and system files under `SYSROOT`, a path prefix only the tests set — so results don't depend on the machine.
+Standard library only; some tests also need `openssl`, `git`, `ssh-keygen` and `unshare -r` (they are skipped
+without them). Every section has its `tests/test_<name>.py`, plus tests of the entry point, the report, the HTML page,
+the redaction filter and the anonymization, and `test_collector.py` for collect-root.sh. They run on fake data only —
+collect-root.sh output, commands (`docker`, `apt-get`, `getent`…) and system files under a path prefix only the tests
+set — so results don't depend on the machine: the scenarios of the Bash version's tests, hundreds of generated ones per
+section, thousands of generated lines for the filter. The expected results are those of the Bash version v0.2.2, saved
+in `tests/golden/` (how they are recorded: `tests/golden.py`): the Python version gives the same report, byte for byte.
 Besides the findings, they check the attacks from *Safety*: planted names, links, named pipes and repository commands,
 trap secrets that must never reach the report.
 
@@ -77,8 +86,9 @@ trap secrets that must never reach the report.
   from `/`, with automatic toolchain downloads (Go, rustup) off.
 - **Never runs commands planted in scanned directories**: a repository's config can make git run commands, so git
   runs only in repositories no other account can modify (and even there with fsmonitor and hooks off); in all others
-  branch, commit and origin are read from `.git` as plain text. Lockfiles are parsed by `python3 -I`, which ignores
-  modules in the current directory.
+  branch, commit and origin are read from `.git` as plain text. Lockfiles are read as data by the scanner itself.
+  Started as root, it loads only files owned by root and ignores Python's environment variables and modules in the
+  current directory.
 - **Never reads**:
   - `.env` contents or private keys (permissions only),
   - container environment variables,
@@ -116,8 +126,9 @@ The exact terms are in [LICENSE](LICENSE).
 
 ## Polski
 
-Narzędzie w Bashu, które tworzy **raport bezpieczeństwa i inwentarza** serwera Linux (Ubuntu/Debian)
-w pliku Markdown, jako stronę HTML albo oba naraz — **bez sekretów**.
+Narzędzie, które tworzy **raport bezpieczeństwa i inwentarza** serwera Linux (Ubuntu/Debian)
+w pliku Markdown, jako stronę HTML albo oba naraz — **bez sekretów**. Python 3.8 lub nowszy (Ubuntu 20.04+,
+Debian 11+), tylko biblioteka standardowa; krótka część uruchamiana jako root to skrypt w Bashu.
 
 Zakres:
 - wsparcie systemu, aktualizacje,
@@ -135,20 +146,25 @@ Na początku raportu jest podsumowanie: **KRYTYCZNE / UWAGA / INFO / OK**.
 
 | Ścieżka | Co to |
 |---|---|
-| `offline/srvsscanner.sh` | punkt startowy: opcje, język, kolektor roota, kolejność sekcji (działa jako zwykły użytkownik) |
-| `offline/lib/` | silnik — `core.sh` (pomocnicze, maskowanie, anonimizacja), plik na sekcję (`01-system.sh` … `14-hardening.sh`), `report.sh`, `html.sh` (strona HTML) |
-| `offline/collect-root.sh` | jedyna część uruchamiana jako root (~175 linii): komendy tylko do odczytu, zostawia tylko to, czego potrzebuje raport |
-| `offline/lang/en.sh`, `pl.sh` | teksty raportu (angielski, polski) |
+| `srvsscanner.py` | punkt startowy: opcje, język, kolektor roota, kolejność sekcji, raport (działa jako zwykły użytkownik) |
+| `lib/` | silnik — plik na sekcję (`01-system.py` … `14-hardening.py`), `report.py`, `html.py` (strona HTML), `anon.py` (maskowanie, anonimizacja), `context.py` (dane roota, pliki systemu, komendy z limitem czasu) i funkcje pomocnicze |
+| `collect-root.sh` | jedyna część uruchamiana jako root (~310 linii Basha): komendy tylko do odczytu, zostawia tylko to, czego potrzebuje raport |
+| `lang/en.sh`, `pl.sh` | teksty raportu (angielski, polski) |
+| `tests/` | testy (`python3 -m unittest`) |
 | `online/` | w planach: sprawdzanie znanych podatności (CVE) |
 
-**Nowy język:** skopiuj `offline/lang/en.sh` do pliku nazwanego kodem języka i przetłumacz wartości — bez zmian
+**Nowy język:** skopiuj `lang/en.sh` do pliku nazwanego kodem języka i przetłumacz wartości — bez zmian
 w kodzie.
+
+Wersja skanera w Bashu (do v0.2.2) jest pod swoimi tagami; v0.3.0 daje ten sam raport, już w Pythonie.
 
 ### Użycie
 
 ```bash
-./offline/srvsscanner.sh --lang pl
+./srvsscanner.py --lang pl
 ```
+
+Serwer bez Pythona 3 (minimalny Debian): `sudo apt install python3` albo wersja w Bashu z tagu `v0.2.2`.
 
 Uruchamiaj jako zwykły użytkownik, **nie przez sudo** (odmówi): skrypt sam startuje `collect-root.sh` przez `sudo`
 (hasło raz), a resztę przetwarza bez uprawnień. `--no-root` pomija dane roota; `--from KATALOG` używa danych
@@ -170,16 +186,19 @@ albo ciemnym motywie.
 ### Testy
 
 ```bash
-./tests/run.sh       # wszystkie testy
-./tests/run.sh ssh   # tylko tests/test_ssh.sh
+python3 -m unittest discover -s tests -t .   # wszystkie testy
+python3 -m unittest tests.test_ssh           # tylko tests/test_ssh.py
 ```
 
-Zwykły bash; testy certyfikatów potrzebują `openssl` (jeden test renderuje też raport przez `markdown-it` z python3,
-jeśli jest zainstalowany). Każda sekcja ma swój `tests/test_<nazwa>.sh` (poza usługami), a do tego `test_cli.sh`
-i `test_core.sh` dla punktu startowego i silnika. Testy działają tylko na spreparowanych danych — wyjściu collect-root.sh,
-atrapach komend (`docker`, `apt-get`, `getent`…) i plikach systemowych pod `SYSROOT`, prefiksem ścieżek ustawianym tylko
-przez testy — więc wynik nie zależy od komputera. Oprócz znalezisk sprawdzają ataki z sekcji *Bezpieczeństwo*:
-podłożone nazwy, dowiązania, nazwane potoki i komendy w repozytoriach, sekrety-pułapki, które nie mogą trafić do raportu.
+Tylko biblioteka standardowa; część testów potrzebuje też `openssl`, `git`, `ssh-keygen` i `unshare -r` (bez nich
+jest pomijana). Każda sekcja ma swój `tests/test_<nazwa>.py`, a do tego testy punktu startowego, raportu, strony HTML,
+filtra maskującego i anonimizacji oraz `test_collector.py` dla collect-root.sh. Testy działają tylko na spreparowanych
+danych — wyjściu collect-root.sh, atrapach komend (`docker`, `apt-get`, `getent`…) i plikach systemowych pod prefiksem
+ścieżek ustawianym tylko przez testy — więc wynik nie zależy od komputera: scenariusze z testów wersji w Bashu, setki
+wygenerowanych na sekcję, tysiące wygenerowanych linii dla filtra. Oczekiwane wyniki to wyniki wersji w Bashu v0.2.2,
+zapisane w `tests/golden/` (jak je nagrać: `tests/golden.py`): wersja w Pythonie daje ten sam raport, bajt w bajt.
+Oprócz znalezisk testy sprawdzają ataki z sekcji *Bezpieczeństwo*: podłożone nazwy, dowiązania, nazwane potoki i komendy
+w repozytoriach, sekrety-pułapki, które nie mogą trafić do raportu.
 
 ### Bezpieczeństwo
 
@@ -191,8 +210,9 @@ podłożone nazwy, dowiązania, nazwane potoki i komendy w repozytoriach, sekret
   Wersje programów sprawdza z `/`, z wyłączonym automatycznym pobieraniem toolchainów (Go, rustup).
 - **Nie uruchamia komend podłożonych w skanowanych katalogach**: konfiguracja repozytorium może kazać gitowi wykonać
   komendę, więc git działa tylko w repozytoriach, których nie może zmienić inne konto (i nawet tam bez fsmonitor
-  i hooków); w pozostałych gałąź, commit i origin są czytane z `.git` jako zwykły tekst. Lockfile'y czyta
-  `python3 -I`, który pomija moduły z bieżącego katalogu.
+  i hooków); w pozostałych gałąź, commit i origin są czytane z `.git` jako zwykły tekst. Lockfile'y skaner czyta sam,
+  jako dane. Uruchomiony jako root wczytuje tylko pliki roota i pomija zmienne środowiskowe Pythona oraz moduły
+  z bieżącego katalogu.
 - **Nigdy nie czyta**:
   - treści `.env` ani kluczy prywatnych (tylko uprawnienia),
   - zmiennych środowiskowych kontenerów,
