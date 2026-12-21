@@ -2,8 +2,8 @@
 
 **English** · [Polski](#polski)
 
-The offline scanner in Python, ported from the Bash version section by section. Ported so far: **sections 1–11, 13
-and 14** (all but projects); the Bash version in `../offline/` stays the real scanner until the
+The offline scanner in Python, ported from the Bash version section by section. Ported so far: **all 14 sections**;
+the Bash version in `../offline/` stays the real scanner until the
 switch.
 
 Laid out as the Bash version: `lib/` holds one file per section, numbered in the report's order (`lib/05-network.py`
@@ -48,23 +48,23 @@ cd offline-python && python3 -m unittest discover -s tests -t .
 
 They run the Bash engine too (`../tests/lib.sh`) and compare: every text in `en` and `pl`, IP shortening, table cells,
 the helpers of `core.sh`, commands with a time limit, dates, network shares, section 5 on 11 scenarios from
-`../tests/test_network.sh`, sections 1–4, 6–11, 13 and 14 on their Bash tests' scenarios and hundreds of generated
-ones each (section 10 with real certificates made by openssl), the secret filter and the anonymization on thousands of
+`../tests/test_network.sh`, sections 1–4 and 6–14 on their Bash tests' scenarios and hundreds of generated
+ones each (section 10 with real certificates made by openssl, section 12 with real git repositories), the secret filter and the anonymization on thousands of
 generated lines (every rule fires), and a whole report put together by both — byte for byte. Where the system's
 coreutils are not GNU's (Ubuntu 26.04: uutils), the Bash side uses the GNU ones installed beside them (`gnucut`,
 `gnudate`…), as on the servers.
 
 ### Not ported yet
 
-Section 12 (so this report is for comparing, not for sharing), the list of all packages in the appendix,
-the HTML page, starting the collector with sudo.
+The list of all packages in the appendix (so this report is for comparing, not for sharing yet), the HTML page,
+starting the collector with sudo.
 
 ---
 
 ## Polski
 
-Skaner offline w Pythonie, przenoszony z wersji w Bashu sekcja po sekcji. Na razie przeniesione są **sekcje 1–11, 13
-i 14** (wszystkie poza projektami); do przełączenia prawdziwym skanerem zostaje wersja w Bashu
+Skaner offline w Pythonie, przenoszony z wersji w Bashu sekcja po sekcji. Na razie przeniesione są **wszystkie 14 sekcji**;
+do przełączenia prawdziwym skanerem zostaje wersja w Bashu
 w `../offline/`.
 
 Układ jak w wersji w Bashu: w `lib/` jest po jednym pliku na sekcję, ponumerowanym w kolejności raportu
@@ -109,12 +109,12 @@ cd offline-python && python3 -m unittest discover -s tests -t .
 
 Uruchamiają też silnik w Bashu (`../tests/lib.sh`) i porównują: wszystkie teksty `en` i `pl`, skracanie IP, komórki
 tabel, funkcje pomocnicze z `core.sh`, komendy z limitem czasu, daty, udziały sieciowe, sekcję 5 na 11 scenariuszach z
-`../tests/test_network.sh`, sekcje 1–4, 6–11, 13 i 14 na scenariuszach z ich testów w Bashu i setkach wygenerowanych
-(sekcję 10 z prawdziwymi certyfikatami z openssl), filtr sekretów i anonimizację na tysiącach wygenerowanych linii
+`../tests/test_network.sh`, sekcje 1–4 i 6–14 na scenariuszach z ich testów w Bashu i setkach wygenerowanych
+(sekcję 10 z prawdziwymi certyfikatami z openssl, sekcję 12 z prawdziwymi repozytoriami git), filtr sekretów i anonimizację na tysiącach wygenerowanych linii
 (każda reguła zadziała) oraz cały raport złożony przez obie wersje — bajt w bajt. Gdzie coreutils systemu nie są GNU
 (Ubuntu 26.04: uutils), strona Basha używa wersji GNU zainstalowanych obok (`gnucut`, `gnudate`…), tak jak na serwerach.
 
 ### Jeszcze nieprzeniesione
 
-Sekcja 12 (dlatego ten raport służy do porównania, nie do przekazywania dalej), lista wszystkich pakietów
-w załączniku, strona HTML, uruchamianie kolektora przez sudo.
+Lista wszystkich pakietów w załączniku (dlatego ten raport na razie służy do porównania, nie do przekazywania
+dalej), strona HTML, uruchamianie kolektora przez sudo.

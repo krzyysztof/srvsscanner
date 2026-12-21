@@ -11,6 +11,9 @@ A scenario is a directory:
   detect_ssh   (a file) detect_ssh_ports before the section, as main does (it copies sshd.txt for section 6)
   ask_shares   (a file) ask the network shares before the section, as main does (df must be one of the commands)
   no_containers (a file) as --no-containers
+  search_dirs  (a file) SEARCH_DIRS, the directories section 12 searches (none: the default)
+  webroots     (a file) the web roots section 10 found, one per line (for section 12)
+  dead_shares  (a file) network shares that did not answer, one per line
 The commands systemctl, getent, crontab and id are always the scenario's, and those a test adds (Scenarios(faked=…)).
 t (the time limit) runs them without one: a time limit that ran out is rc/KEY 124. Bash runs the scenarios in a few
 processes; both versions get the same time (NOW) and host name.
@@ -45,7 +48,7 @@ Data = Union[str, bytes]
 
 BATCH = r'''
 LANG_CODE="$1"; FN="$2"; SEP="$3"; shift 3; load_lang
-NOW="$FIXED_NOW"; HOST="$FIXED_HOST"
+NOW="$FIXED_NOW"; HOST="$FIXED_HOST"; DEFAULT_DIRS="$SEARCH_DIRS"
 t() { shift; "$@" < /dev/null; }   # the scenario's commands are functions, which timeout cannot run
 # sysglob PATTERN: the files PATTERN finds under SYSROOT, as G=(…) without SYSROOT (for PATCH)
 sysglob() { local p; G=(); for p in "$SYSROOT"$1; do G+=("${p#"$SYSROOT"}"); done; }
@@ -64,6 +67,10 @@ for S; do
   OS_ID=""; OS_VERSION=""; OS_NAME=""; OS_CODENAME=""
   CRON_JOBS=0; reset_state; : > "$APPENDIX"; : > "$DOMAINS"; : > "$INVENTORY"; WEBROOTS=()
   rm -f "$TMPD/sshd.txt" "$TMPD/nginx.txt"; MY_N=0; NO_CONTAINERS=0; [[ -f "$S/no_containers" ]] && NO_CONTAINERS=1
+  ROOTS=(); GROUP_PRIVATE=(); SEARCH_DIRS="$DEFAULT_DIRS"
+  [[ -f "$S/search_dirs" ]] && SEARCH_DIRS="$(cat "$S/search_dirs")"
+  [[ -f "$S/webroots" ]] && mapfile -t WEBROOTS < "$S/webroots"
+  [[ -f "$S/dead_shares" ]] && mapfile -t DEAD_SHARES < "$S/dead_shares"
   [[ -f "$S/detect_ssh" ]] && detect_ssh_ports; [[ -f "$S/ask_shares" ]] && ask_shares
   "$FN" 2>/dev/null; close_section
   cat "$FINDINGS"; printf '%s' "$SEP"; cat "$BODY"; printf '%s' "$SEP"; cat "$SKIPPED"; printf '%s' "$SEP"
@@ -156,6 +163,12 @@ class Scenario:
         if (self.d / "ask_shares").is_file():
             ctx.ask_shares()
         ctx.no_containers = (self.d / "no_containers").is_file()
+        for name in ("webroots", "dead_shares"):
+            f = self.d / name
+            if f.is_file():
+                setattr(ctx, name, f.read_bytes().decode("utf-8", "surrogateescape").split("\n")[:-1])
+        if (self.d / "search_dirs").is_file():
+            ctx.search_dirs = (self.d / "search_dirs").read_bytes().decode("utf-8", "surrogateescape").rstrip("\n")
         section(r, ctx)
         r.close_section()
         enc = lambda s: s.encode("utf-8", "surrogateescape")   # noqa: E731

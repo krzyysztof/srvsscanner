@@ -121,6 +121,7 @@ class Context:
     extra_path: Sequence[str] = ()
     ssh_ports: List[str] = field(default_factory=lambda: ["22"])     # as ss prints ports: text
     domains: List[str] = field(default_factory=list)   # of this server's sites and certificates: always shortened
+    search_dirs: str = "/var/www /srv /opt"                         # --dirs adds to it (section 12)
     webroots: List[str] = field(default_factory=list)  # the web servers' document roots (section 10, for section 12)
     docker_api_ports: Optional[List[str]] = None                    # None: read from Docker's configuration
     no_containers: bool = False                                     # --no-containers: no docker exec (section 9)
