@@ -63,7 +63,7 @@ for S; do
   SYSROOT=""; [[ -d "$S/root" ]] && SYSROOT="$S/root"
   OS_ID=""; OS_VERSION=""; OS_NAME=""; OS_CODENAME=""
   CRON_JOBS=0; reset_state; : > "$APPENDIX"; : > "$DOMAINS"; : > "$INVENTORY"; WEBROOTS=()
-  rm -f "$TMPD/sshd.txt" "$TMPD/nginx.txt"; NO_CONTAINERS=0; [[ -f "$S/no_containers" ]] && NO_CONTAINERS=1
+  rm -f "$TMPD/sshd.txt" "$TMPD/nginx.txt"; MY_N=0; NO_CONTAINERS=0; [[ -f "$S/no_containers" ]] && NO_CONTAINERS=1
   [[ -f "$S/detect_ssh" ]] && detect_ssh_ports; [[ -f "$S/ask_shares" ]] && ask_shares
   "$FN" 2>/dev/null; close_section
   cat "$FINDINGS"; printf '%s' "$SEP"; cat "$BODY"; printf '%s' "$SEP"; cat "$SKIPPED"; printf '%s' "$SEP"
