@@ -68,6 +68,7 @@ sys.path.insert(0, str(HERE))
 from lib import VERSION, SECTIONS, section, section_function  # noqa: E402
 from lib.anon import anonymization  # noqa: E402
 from lib.context import Context  # noqa: E402
+from lib.html import md_to_html  # noqa: E402
 from lib.report import LEVELS, Report, appendix_packages  # noqa: E402
 from lib.shell import c_order, cmdsub  # noqa: E402
 from lib.texts import Texts  # noqa: E402
@@ -356,14 +357,14 @@ def scan_and_report(o: Options, fmt: str, t: Texts, c: Collected, s: Scan, start
     secs = int(time.time() - start)
 
     mdf, htmlf = report_files(o, fmt, t, host, time.time())
-    if htmlf:   # until the HTML page is ported: the Markdown beside where it would go
-        s.err.write("HTML: not ported to the Python version yet — Markdown only\n")
-        mdf, htmlf = report_files(o, "both", t, host, time.time())[0], ""
     text, summary = report.build(host=host, scanner=f"{SCANNER_NAME} {VERSION}", full=c.path is not None,
                                  seconds=secs, notice=t("report_notice"), anon=anonymization(ctx, host))
-    if mdf and not write_private(mdf, text):
-        s.err.write(t("err_write", mdf))   # never "Report: …" for a file that is not there
-        return 1
+    files = [(mdf, lambda: text), (htmlf, lambda: md_to_html(   # the HTML page: made from the finished Markdown
+        text, t, {lv: report.count(lv) for lv in LEVELS}, bool(report.skipped_list), c.path is None))]
+    for path, content in files:
+        if path and not write_private(path, content()):
+            s.err.write(t("err_write", path))   # never "Report: …" for a file that is not there
+            return 1
     counts = ", ".join(f"{t('lvl_' + lv)}: {report.count(lv)}" for lv in LEVELS)
     s.err.write("\n" + f"{t('done_fmt', str(secs))} — {counts}\n" + "".join(x + "\n" for x in summary))
     if mdf:

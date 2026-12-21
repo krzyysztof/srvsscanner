@@ -2,9 +2,9 @@
 
 **English** · [Polski](#polski)
 
-The offline scanner in Python, ported from the Bash version section by section: **all 14 sections**, the options and
-the report as the Bash version writes them; the HTML page is still to come. The Bash version in `../offline/` stays
-the real scanner until the switch.
+The offline scanner in Python, ported from the Bash version: **all 14 sections**, the options, the report in
+Markdown and the HTML page, as the Bash version writes them. The Bash version in `../offline/` stays the real scanner
+until the switch.
 
 Laid out as the Bash version: `lib/` holds one file per section, numbered in the report's order (`lib/05-network.py`
 beside `../offline/lib/05-network.sh`), and the shared parts.
@@ -21,6 +21,7 @@ beside `../offline/lib/05-network.sh`), and the shared parts.
 | `lib/shell.py` | reads text as Bash and its tools do: `read`, `$(…)`, `sort -n`, awk's numbers, GNU grep |
 | `lib/context.py` | collect-root.sh's data, system files, commands with a time limit, network shares |
 | `lib/helpers.py` | small helpers of `core.sh`: lists, versions, sizes, dates |
+| `lib/html.py` | the HTML page made from the finished Markdown (as `html.sh`): no scripts, nothing loaded |
 | `tests/` | unit tests, and the same input run through the Bash version: results must be identical |
 
 Python 3.8 or newer, standard library only.
@@ -48,22 +49,18 @@ They run the Bash engine too (`../tests/lib.sh`) and compare: every text in `en`
 the helpers of `core.sh`, commands with a time limit, dates, network shares, section 5 on 11 scenarios from
 `../tests/test_network.sh`, sections 1–4 and 6–14 on their Bash tests' scenarios and hundreds of generated ones each
 (section 10 with real certificates made by openssl, section 12 with real git repositories), the package appendix,
+the HTML page (real reports and thousands of generated documents),
 the secret filter and the anonymization on thousands of generated lines (every rule fires), a whole report put
 together by both, and the options, the format question and starting as root or with sudo (root simulated with
 `unshare -r`) — byte for byte. Where the system's coreutils are not GNU's (Ubuntu 26.04: uutils), the Bash side uses
 the GNU ones installed beside them (`gnucut`, `gnudate`…), as on the servers.
 
-### Not ported yet
-
-The HTML page: `--format html` and `both` give the Markdown report only, for now.
-
 ---
 
 ## Polski
 
-Skaner offline w Pythonie, przenoszony z wersji w Bashu sekcja po sekcji: **wszystkie 14 sekcji**, opcje i raport
-tak, jak zapisuje je wersja w Bashu; strona HTML jeszcze przed nami. Do przełączenia prawdziwym skanerem zostaje
-wersja w Bashu w `../offline/`.
+Skaner offline w Pythonie, przeniesiony z wersji w Bashu: **wszystkie 14 sekcji**, opcje, raport w Markdown i strona
+HTML, tak jak zapisuje je wersja w Bashu. Do przełączenia prawdziwym skanerem zostaje wersja w Bashu w `../offline/`.
 
 Układ jak w wersji w Bashu: w `lib/` jest po jednym pliku na sekcję, ponumerowanym w kolejności raportu
 (`lib/05-network.py` obok `../offline/lib/05-network.sh`), oraz części wspólne.
@@ -80,6 +77,7 @@ Układ jak w wersji w Bashu: w `lib/` jest po jednym pliku na sekcję, ponumerow
 | `lib/shell.py` | czyta tekst tak jak Bash i jego narzędzia: `read`, `$(…)`, `sort -n`, liczby w awk, GNU grep |
 | `lib/context.py` | dane z collect-root.sh, pliki systemu, komendy z limitem czasu, udziały sieciowe |
 | `lib/helpers.py` | drobne funkcje z `core.sh`: listy, wersje, rozmiary, daty |
+| `lib/html.py` | strona HTML z gotowego raportu w Markdown (jak `html.sh`): bez skryptów, nic nie wczytuje |
 | `tests/` | testy, a do tego te same dane przepuszczone przez wersję w Bashu: wyniki muszą być identyczne |
 
 Python 3.8 lub nowszy, tylko biblioteka standardowa.
@@ -106,12 +104,9 @@ cd offline-python && python3 -m unittest discover -s tests -t .
 Uruchamiają też silnik w Bashu (`../tests/lib.sh`) i porównują: wszystkie teksty `en` i `pl`, skracanie IP, komórki
 tabel, funkcje pomocnicze z `core.sh`, komendy z limitem czasu, daty, udziały sieciowe, sekcję 5 na 11 scenariuszach z
 `../tests/test_network.sh`, sekcje 1–4 i 6–14 na scenariuszach z ich testów w Bashu i setkach wygenerowanych (sekcję
-10 z prawdziwymi certyfikatami z openssl, sekcję 12 z prawdziwymi repozytoriami git), załącznik pakietów, filtr
+10 z prawdziwymi certyfikatami z openssl, sekcję 12 z prawdziwymi repozytoriami git), załącznik pakietów, stronę
+HTML (prawdziwe raporty i tysiące wygenerowanych dokumentów), filtr
 sekretów i anonimizację na tysiącach wygenerowanych linii (każda reguła zadziała), cały raport złożony przez obie
 wersje oraz opcje, pytanie o format i start jako root albo przez sudo (root symulowany przez `unshare -r`) — bajt
 w bajt. Gdzie coreutils systemu nie są GNU (Ubuntu 26.04: uutils), strona Basha używa wersji GNU zainstalowanych obok
 (`gnucut`, `gnudate`…), tak jak na serwerach.
-
-### Jeszcze nieprzeniesione
-
-Strona HTML: `--format html` i `both` dają na razie tylko raport w Markdown.
