@@ -8,10 +8,15 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Callable, List, Optional, Sequence, Tuple
 
 from .anon import Anonymization, mask_ips, mask_name, md_masks, redact_secrets, strip_ctl
+from .helpers import os_ecosystem
+from .shell import c_order, grep
 from .texts import Texts
+
+if TYPE_CHECKING:
+    from .context import Context
 
 LEVELS = ("CRIT", "WARN", "INFO", "OK")
 
@@ -177,3 +182,24 @@ class Report:
         lines = "".join(f"  [{t('lvl_' + f.level)}] {f.text}\n" for f in findings if f.level in ("CRIT", "WARN"))
         summary = sed.run(redact_secrets(mask_ips(md_plain(lines))))
         return text, summary.split("\n")[:-1]
+
+
+# --- the appendix of system packages (appendix_packages in report.sh) -------------------------------------------------
+DPKG_FORMAT = "${db:Status-Abbrev}|${source:Package}|${source:Version}|${Package}|${Version}\n"
+_II = re.compile(r"^ii")
+
+
+def appendix_packages(r: Report, ctx: "Context") -> None:
+    """Every installed package (dpkg) in the appendix, and in the inventory as the system's (OSV's ecosystem name)."""
+    if not ctx.has("dpkg-query"):
+        return
+    rows = grep(ctx.run(["dpkg-query", "-W", "-f=" + DPKG_FORMAT]).out, _II) or [""]   # <<<"": one empty line
+    fields = [row.split("|") for row in rows]
+
+    def f(x: List[str], i: int) -> str:
+        return x[i - 1] if i <= len(x) else ""
+    r.appx("", f"### {r.t('appx_dpkg')}", "")
+    r.appx_block(sorted((f"{f(x, 4)} {f(x, 5)}" for x in fields), key=c_order))
+    eco = os_ecosystem(ctx.os_id, ctx.os_version, ctx.os_name)
+    if eco:
+        ctx.inventory += sorted({f"{eco}|{f(x, 2)}|{f(x, 3)}|host" for x in fields}, key=c_order)

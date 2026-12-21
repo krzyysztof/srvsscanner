@@ -2,20 +2,20 @@
 
 **English** · [Polski](#polski)
 
-The offline scanner in Python, ported from the Bash version section by section. Ported so far: **all 14 sections**;
-the Bash version in `../offline/` stays the real scanner until the
-switch.
+The offline scanner in Python, ported from the Bash version section by section: **all 14 sections**, the options and
+the report as the Bash version writes them; the HTML page is still to come. The Bash version in `../offline/` stays
+the real scanner until the switch.
 
 Laid out as the Bash version: `lib/` holds one file per section, numbered in the report's order (`lib/05-network.py`
 beside `../offline/lib/05-network.sh`), and the shared parts.
 
 | Path | What |
 |---|---|
-| `srvsscanner.py` | entry point: options, runs the sections, writes the report (mode 600) |
+| `srvsscanner.py` | entry point: the options of `srvsscanner.sh`, sudo for the collector, the report (mode 600) |
 | `lib/NN-name.py` | the sections, as `../offline/lib/NN-name.sh` |
 | `lib/__init__.py` | the sections' order, as `main` in `../offline/srvsscanner.sh` |
 | `lib/texts.py` | reads the report texts from `../offline/lang/*.sh` — one set of texts for both versions |
-| `lib/report.py` | sections, tables, findings, summary, putting the report together (as `core.sh`, `report.sh`) |
+| `lib/report.py` | sections, tables, findings, summary, packages, the report (as `core.sh`, `report.sh`) |
 | `lib/anon.py` | secret filter and anonymization: control characters, IPs, secrets, domains, host, accounts |
 | `lib/sed.py` | runs the Bash version's sed rules word for word, matching as GNU sed does |
 | `lib/shell.py` | reads text as Bash and its tools do: `read`, `$(…)`, `sort -n`, awk's numbers, GNU grep |
@@ -27,17 +27,15 @@ Python 3.8 or newer, standard library only.
 
 ### Usage
 
+As `srvsscanner.sh` (`--help` lists the options), as a normal user: only the collector, `../offline/collect-root.sh`,
+runs as root, started with sudo (the password is asked once). The report goes to `~/srvsscanner-reports/`.
+
 ```bash
-python3 offline-python/srvsscanner.py --lang en -o report-python.md
+python3 offline-python/srvsscanner.py
 ```
 
-That is without root data (other accounts' processes are not visible). With root data, the Bash collector is used as
-it is — only it runs as root:
-
 ```bash
-D="$(sudo bash offline/collect-root.sh)"
-python3 offline-python/srvsscanner.py --from "$D" -o report-python.md
-rm -rf "$D"
+python3 offline-python/srvsscanner.py --no-root --lang en -o report-python.md
 ```
 
 ### Tests
@@ -48,35 +46,35 @@ cd offline-python && python3 -m unittest discover -s tests -t .
 
 They run the Bash engine too (`../tests/lib.sh`) and compare: every text in `en` and `pl`, IP shortening, table cells,
 the helpers of `core.sh`, commands with a time limit, dates, network shares, section 5 on 11 scenarios from
-`../tests/test_network.sh`, sections 1–4 and 6–14 on their Bash tests' scenarios and hundreds of generated
-ones each (section 10 with real certificates made by openssl, section 12 with real git repositories), the secret filter and the anonymization on thousands of
-generated lines (every rule fires), and a whole report put together by both — byte for byte. Where the system's
-coreutils are not GNU's (Ubuntu 26.04: uutils), the Bash side uses the GNU ones installed beside them (`gnucut`,
-`gnudate`…), as on the servers.
+`../tests/test_network.sh`, sections 1–4 and 6–14 on their Bash tests' scenarios and hundreds of generated ones each
+(section 10 with real certificates made by openssl, section 12 with real git repositories), the package appendix,
+the secret filter and the anonymization on thousands of generated lines (every rule fires), a whole report put
+together by both, and the options, the format question and starting as root or with sudo (root simulated with
+`unshare -r`) — byte for byte. Where the system's coreutils are not GNU's (Ubuntu 26.04: uutils), the Bash side uses
+the GNU ones installed beside them (`gnucut`, `gnudate`…), as on the servers.
 
 ### Not ported yet
 
-The list of all packages in the appendix (so this report is for comparing, not for sharing yet), the HTML page,
-starting the collector with sudo.
+The HTML page: `--format html` and `both` give the Markdown report only, for now.
 
 ---
 
 ## Polski
 
-Skaner offline w Pythonie, przenoszony z wersji w Bashu sekcja po sekcji. Na razie przeniesione są **wszystkie 14 sekcji**;
-do przełączenia prawdziwym skanerem zostaje wersja w Bashu
-w `../offline/`.
+Skaner offline w Pythonie, przenoszony z wersji w Bashu sekcja po sekcji: **wszystkie 14 sekcji**, opcje i raport
+tak, jak zapisuje je wersja w Bashu; strona HTML jeszcze przed nami. Do przełączenia prawdziwym skanerem zostaje
+wersja w Bashu w `../offline/`.
 
 Układ jak w wersji w Bashu: w `lib/` jest po jednym pliku na sekcję, ponumerowanym w kolejności raportu
 (`lib/05-network.py` obok `../offline/lib/05-network.sh`), oraz części wspólne.
 
 | Ścieżka | Co |
 |---|---|
-| `srvsscanner.py` | punkt wejścia: opcje, uruchamia sekcje, zapisuje raport (prawa 600) |
+| `srvsscanner.py` | punkt wejścia: opcje `srvsscanner.sh`, sudo dla kolektora, raport (prawa 600) |
 | `lib/NN-nazwa.py` | sekcje, jak `../offline/lib/NN-nazwa.sh` |
 | `lib/__init__.py` | kolejność sekcji, jak `main` w `../offline/srvsscanner.sh` |
 | `lib/texts.py` | czyta teksty raportu z `../offline/lang/*.sh` — jeden zestaw tekstów dla obu wersji |
-| `lib/report.py` | sekcje, tabele, ustalenia, podsumowanie, składanie raportu (jak `core.sh` i `report.sh`) |
+| `lib/report.py` | sekcje, tabele, ustalenia, podsumowanie, pakiety, raport (jak `core.sh` i `report.sh`) |
 | `lib/anon.py` | filtr sekretów i anonimizacja: znaki sterujące, IP, sekrety, domeny, host, konta |
 | `lib/sed.py` | uruchamia reguły sed z wersji w Bashu słowo w słowo, dopasowując tak jak GNU sed |
 | `lib/shell.py` | czyta tekst tak jak Bash i jego narzędzia: `read`, `$(…)`, `sort -n`, liczby w awk, GNU grep |
@@ -88,17 +86,15 @@ Python 3.8 lub nowszy, tylko biblioteka standardowa.
 
 ### Użycie
 
+Jak `srvsscanner.sh` (`--help` wypisuje opcje), jako zwykły użytkownik: jako root działa tylko kolektor,
+`../offline/collect-root.sh`, uruchamiany przez sudo (hasło raz). Raport trafia do `~/srvsscanner-raporty/`.
+
 ```bash
-python3 offline-python/srvsscanner.py --lang pl -o raport-python.md
+python3 offline-python/srvsscanner.py
 ```
 
-To wersja bez danych roota (nie widać procesów innych kont). Z danymi roota używa kolektora z wersji w Bashu bez
-zmian — tylko on działa jako root:
-
 ```bash
-D="$(sudo bash offline/collect-root.sh)"
-python3 offline-python/srvsscanner.py --from "$D" --lang pl -o raport-python.md
-rm -rf "$D"
+python3 offline-python/srvsscanner.py --no-root --lang pl -o raport-python.md
 ```
 
 ### Testy
@@ -109,12 +105,13 @@ cd offline-python && python3 -m unittest discover -s tests -t .
 
 Uruchamiają też silnik w Bashu (`../tests/lib.sh`) i porównują: wszystkie teksty `en` i `pl`, skracanie IP, komórki
 tabel, funkcje pomocnicze z `core.sh`, komendy z limitem czasu, daty, udziały sieciowe, sekcję 5 na 11 scenariuszach z
-`../tests/test_network.sh`, sekcje 1–4 i 6–14 na scenariuszach z ich testów w Bashu i setkach wygenerowanych
-(sekcję 10 z prawdziwymi certyfikatami z openssl, sekcję 12 z prawdziwymi repozytoriami git), filtr sekretów i anonimizację na tysiącach wygenerowanych linii
-(każda reguła zadziała) oraz cały raport złożony przez obie wersje — bajt w bajt. Gdzie coreutils systemu nie są GNU
-(Ubuntu 26.04: uutils), strona Basha używa wersji GNU zainstalowanych obok (`gnucut`, `gnudate`…), tak jak na serwerach.
+`../tests/test_network.sh`, sekcje 1–4 i 6–14 na scenariuszach z ich testów w Bashu i setkach wygenerowanych (sekcję
+10 z prawdziwymi certyfikatami z openssl, sekcję 12 z prawdziwymi repozytoriami git), załącznik pakietów, filtr
+sekretów i anonimizację na tysiącach wygenerowanych linii (każda reguła zadziała), cały raport złożony przez obie
+wersje oraz opcje, pytanie o format i start jako root albo przez sudo (root symulowany przez `unshare -r`) — bajt
+w bajt. Gdzie coreutils systemu nie są GNU (Ubuntu 26.04: uutils), strona Basha używa wersji GNU zainstalowanych obok
+(`gnucut`, `gnudate`…), tak jak na serwerach.
 
 ### Jeszcze nieprzeniesione
 
-Lista wszystkich pakietów w załączniku (dlatego ten raport na razie służy do porównania, nie do przekazywania
-dalej), strona HTML, uruchamianie kolektora przez sudo.
+Strona HTML: `--format html` i `both` dają na razie tylko raport w Markdown.
