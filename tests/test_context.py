@@ -100,7 +100,14 @@ class DatesTest(unittest.TestCase):
         for d in DATES:
             a, b = ctx.days_since(d), ctx.days_until(d)
             py.append(f"{'FAIL' if a is None else a} {'FAIL' if b is None else b}")
-        self.assertEqual(py, ref.decode().split("\0")[:-1])
+        ref = ref.decode().split("\0")[:-1]
+        # date -d "" is today's midnight by the clock, not NOW: the saved result holds only on the day it was saved
+        empty = DATES.index("")
+        midnight = int(time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1)))
+        days = (NOW - midnight) // 86400 if NOW >= midnight else -((midnight - NOW) // 86400)
+        self.assertEqual(py.pop(empty), f"{days} {-days}")
+        ref.pop(empty)
+        self.assertEqual(py, ref)
 
     def test_file_age_as_bash(self):
         d = Path(tempfile.mkdtemp())

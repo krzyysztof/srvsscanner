@@ -333,6 +333,7 @@ M[note_git_untrusted]='"—" in Date and Changed files: another account can modi
 M[no_python]='skipped (no python3)'; M[read_error]='read error'
 M[lock_counts]='production: %s, development: %s'
 M[lock_unsupported]='detected (format not supported yet)'
+M[lock_too_big]='not read: larger than %s MiB'
 M[h3_env]='.env files (permissions only, never contents)'
 M[h3_keys]='Private keys (permissions only, never contents)'
 M[f_git_dirty]='%s: %s locally modified files (git pull --ff-only may stop)'

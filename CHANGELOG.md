@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Lockfiles (`composer.lock`, `package-lock.json`) and the `composer.json` / `package.json` beside them are read only
+  when they are regular files, up to 32 MiB; a larger lockfile is listed as not read. A named pipe or a huge file in
+  a project directory no longer stops the scan or fills the memory (0.3.0 read them with no limit and could wait
+  forever).
+- Tests: no longer depend on the day they run.
+
 ## 0.3.0
 
 - The scanner is written in Python now (3.8 or newer, standard library only) and gives the same report. Only

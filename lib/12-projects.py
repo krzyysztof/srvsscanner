@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import grp
+import io
 import json
 import os
 import pwd
@@ -312,10 +313,40 @@ def mask_repo_url(u: str) -> str:
 
 # --- lockfiles -------------------------------------------------------------------------------------------------
 
-def _load(p: str):
+# Lockfiles and composer.json / package.json lie in directories other accounts own, and are read in this process:
+# only what is (or a link leads to) a regular file of at most LOCK_MAX bytes. Opened without waiting, so a named pipe
+# never holds the scan; a pipe, a device or a directory is checked after opening and left unread.
+LOCK_MAX = 32 * 1024 * 1024
+
+
+class NotRead(Exception):
+    """Not a regular file, or larger than LOCK_MAX."""
+
+
+def read_regular(p: str, limit: int = LOCK_MAX) -> bytes:
+    """The bytes of P if it is a regular file of at most LIMIT bytes, else NotRead (OSError: not there, no access)."""
+    fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
     try:
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+            raise NotRead(p)
+        chunks, n = [], 0
+        while n <= limit:   # the file may grow after fstat
+            b = os.read(fd, min(1 << 20, limit + 1 - n))
+            if not b:
+                break
+            chunks.append(b)
+            n += len(b)
+        if n > limit:
+            raise NotRead(p)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _load(p: str):
+    try:   # as json.load on open(p, encoding="utf-8"): the same text, newlines and errors
+        return json.load(io.TextIOWrapper(io.BytesIO(read_regular(p)), encoding="utf-8"))
     except Exception:
         return {}
 
@@ -453,8 +484,11 @@ def section_locks(r: Report, ctx: Context, found) -> None:
     locks = sorted_lines([p for p, st in found if stat.S_ISREG(st.st_mode) and base(p) in LOCK_NAMES])
     if not locks:
         r.out(t("none"))
+    size = {p: st.st_size for p, st in found}
     for f in locks:
-        if f.endswith(("/composer.lock", "/package-lock.json")):
+        if f.endswith(("/composer.lock", "/package-lock.json")) and size.get(f, 0) > LOCK_MAX:
+            r.out(f"- `{code(f)}` — {t('lock_too_big', str(LOCK_MAX // (1024 * 1024)))}")
+        elif f.endswith(("/composer.lock", "/package-lock.json")):
             res = lock_lines(f)
             if not res:
                 r.out(f"- `{code(f)}` — {t('read_error')}")
