@@ -95,7 +95,7 @@ def document(r: random.Random, t: Texts) -> str:
 
 class SameAsBash(unittest.TestCase):
     def test_head(self):
-        self.assertEqual(HEAD.encode(), bash('printf %s "$HTML_HEAD"'))
+        self.assertEqual(HEAD.encode(), bash('printf %s "$HTML_HEAD"', python=HEAD.encode))
 
     def test_pages(self):
         r = random.Random(10)
@@ -112,7 +112,9 @@ class SameAsBash(unittest.TestCase):
                 (tmp / f"{i}.args").write_text(f"{lang} {'-' if partial else '/c'} {' '.join(map(str, counts))} "
                                                f"{int(skipped)}\n")   # C: "-" for none (read cannot give "")
                 cases.append((doc, t, dict(zip(LV, counts)), skipped, partial))
-            refs = bash(HTML, *(str(tmp / str(i)) for i in range(len(cases))), timeout=600).split(b"\x1f")[:-1]
+            refs = bash(HTML, *(str(tmp / str(i)) for i in range(len(cases))), timeout=600,
+                        python=lambda: b"".join(md_to_html(*c).encode("utf-8", "surrogateescape") + b"\x1f"
+                                                for c in cases)).split(b"\x1f")[:-1]
         finally:
             shutil.rmtree(tmp)
         self.assertEqual(len(refs), len(cases))

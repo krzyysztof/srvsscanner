@@ -6,11 +6,14 @@ Runs as the calling user and only reads; only collect-root.sh runs as root, star
 once). The texts come from lang/*.sh. Started as real root, it loads only files
 no other account can change, and runs isolated (-I: no modules from the current directory or PYTHON* variables).
 """
-from __future__ import annotations
-
+# No "from __future__ import annotations" here: Python 3.6 and 3.7 must get as far as the check below.
 import os
 import sys
 
+if sys.version_info < (3, 8):
+    sys.stderr.write("srvsscanner needs Python 3.8 or newer; this is Python %d.%d. Install a newer python3, or use the "
+                     "Bash version (git tag v0.2.2).\n" % tuple(sys.version_info[:2]))
+    sys.exit(1)
 # Started with sudo: stop before root loads or creates anything (as in srvsscanner.sh).
 if os.geteuid() == 0 and os.environ.get("SUDO_USER", "") not in ("", "root"):
     print(f"Run it without sudo (as {os.environ['SUDO_USER']}): srvsscanner asks for the sudo password itself and "

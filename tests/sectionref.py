@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -181,6 +182,18 @@ class Scenario:
                 enc("".join(w + "\n" for w in ctx.webroots)), enc("".join(x + "\n" for x in ctx.inventory)))
 
 
+PYTHON_LOCK = threading.Lock()
+
+
+def python_section(fn: str) -> Callable[[Report, Context], None]:
+    """The Python function FN (section_updates…) in lib/NN-*.py: the same name as in the Bash version."""
+    for f in sorted((Path(__file__).resolve().parents[1] / "lib").glob("[0-9][0-9]-*.py")):
+        mod = lib_section(f.stem)
+        if hasattr(mod, fn):
+            return getattr(mod, fn)
+    raise LookupError(f"no Python {fn} in lib/")
+
+
 def cwd(top: Path) -> Path:
     """The working directory of both versions: empty, the same for all scenarios under TOP — a relative directory name
     (-d, search_dirs) means the same, nothing, on every machine."""
@@ -218,8 +231,11 @@ class Scenarios:
         def one(chunk: List[Scenario]) -> List[Output]:
             env = {"PATCH": patch, "PATCH_ALSO": " ".join(also), "FAKED": " ".join(self.faked),
                    "FIXED_NOW": str(NOW), "FIXED_HOST": HOST}
+            def python() -> bytes:   # SRVS_GOLDEN=update: the Python section of the same name, in Bash's form
+                with PYTHON_LOCK:   # Scenario.python changes the working directory
+                    return b"".join(part + sep for s in chunk for part in s.python(python_section(fn), lang))
             out = bash(BATCH, lang, fn, sep.decode(), *(str(s.d) for s in chunk), env_extra=env, timeout=600,
-                       cwd=str(cwd(self.top)))
+                       cwd=str(cwd(self.top)), python=python)
             parts = out.split(sep)[:-1]
             assert len(parts) == PARTS * len(chunk), (len(parts), len(chunk))
             return [tuple(parts[PARTS * i:PARTS * (i + 1)]) for i in range(len(chunk))]   # type: ignore[misc]

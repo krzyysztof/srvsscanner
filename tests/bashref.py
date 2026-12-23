@@ -9,7 +9,7 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
 from tests import golden
 
@@ -44,9 +44,11 @@ GNU = _gnu_dir()
 
 
 def bash(script: str, *args: str, stdin: bytes = b"", path: Sequence[str] = (),
-         env_extra: Optional[Dict[str, str]] = None, timeout: float = 120, cwd: Optional[str] = None) -> bytes:
+         env_extra: Optional[Dict[str, str]] = None, timeout: float = 120, cwd: Optional[str] = None,
+         python: Optional[Callable[[], bytes]] = None) -> bytes:
     """Run SCRIPT with the Bash engine loaded (as tests/lib.sh loads it); ARGS are $1, $2…; PATH: directories put
-    before PATH (fake commands); ENV_EXTRA: more environment variables."""
+    before PATH (fake commands); ENV_EXTRA: more environment variables. PYTHON: what the Python version gives in its
+    place, for SRVS_GOLDEN=update (tests/golden.py)."""
     def run() -> List[bytes]:
         full = 'source "$ROOT/tests/lib.sh"; load_engine\n' + script
         env = dict(os.environ, ROOT=str(BASH_ROOT), LC_ALL="C.UTF-8", **(env_extra or {}))
@@ -58,7 +60,7 @@ def bash(script: str, *args: str, stdin: bytes = b"", path: Sequence[str] = (),
         return [res.stdout]
     extra = [f"{k}={v}" for k, v in sorted((env_extra or {}).items())]
     return golden.reference(MODE, ["bash", script, *args, b"\0stdin", stdin, "\0env", *extra, "\0path", *path,
-                                   "\0cwd", cwd or ""], run)[0]
+                                   "\0cwd", cwd or ""], run, None if python is None else lambda: [python()])[0]
 
 
 def bash_file(rel: str) -> str:
