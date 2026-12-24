@@ -185,14 +185,10 @@ class Context:
 
     # --- dates (core.sh: days_since, days_until, file_age_days) ---
     def epoch(self, when: str) -> Optional[int]:
-        """A date → seconds since 1970, as date -d reads it: the forms the sections pass are read here, any other
-        is given to date itself."""
-        known = parse_date(when)
-        if known is not None:
-            return known
-        r = self.run(["date", "-d", when, "+%s"], timeout=10)
-        s = r.out.strip()
-        return int(s) if r.ok and re.fullmatch(r"-?[0-9]+", s) else None
+        """A date in one of the forms the sections get (helpers.parse_date) → seconds since 1970; any other is unknown.
+        The Bash version gave the others to date -d, which reads some relative to today: "" is today's midnight,
+        "b" a time zone of today, "2020" today at 20:20."""
+        return parse_date(when)
 
     def days_since(self, when: str) -> Optional[int]:
         s = self.epoch(when)

@@ -129,7 +129,7 @@ class SameAsBash(unittest.TestCase):
             s = apt(ss.new(), INST, held="nginx")                     # the scenarios of test_updates.sh
             aged(s, STAMP, 10)
             aged(s, UU_STAMP, 5)
-            apt(ss.new(), uu_on="0").root({STAMP: ""})
+            aged(apt(ss.new(), uu_on="0"), STAMP, 0)   # a stamp of NOW, not of the day the test runs
             aged(apt(ss.new(), uu="un "), "/var/lib/apt/lists", 9, directory=True)
             apt(ss.new(), "".join(f"Inst pkg{i} [1.0] (1.1 Ubuntu:26.04/resolute-security [amd64])\n"
                                   for i in range(1, 42))).root({})

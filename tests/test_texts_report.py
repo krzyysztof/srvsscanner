@@ -1,6 +1,8 @@
 """Texts and report helpers: the same results as the Bash version."""
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -12,11 +14,16 @@ from lib.report import Report, cell, md  # noqa: E402
 from lib.texts import Texts, parse_lang, printf  # noqa: E402
 from tests.bashref import LANG_DIR, bash  # noqa: E402
 
-DUMP = r'''LANG_CODE="$1"; load_lang; for k in "${!M[@]}"; do printf '%s\0%s\0' "$k" "${M[$k]}"; done'''
+# The files of lang/ as bash itself reads them (the Bash version sourced them: English, then the chosen language
+# over it) — the files of today, not a saved result, so a new text needs nothing recorded.
+DUMP = r'''declare -A M; source "$1/en.sh"; [[ $2 == en ]] || source "$1/$2.sh"
+for k in "${!M[@]}"; do printf '%s\0%s\0' "$k" "${M[$k]}"; done'''
 
 
 def bash_texts(code: str) -> dict:
-    parts = bash(DUMP, code).decode("utf-8").split("\0")
+    out = subprocess.run(["bash", "-c", DUMP, "dump", str(LANG_DIR), code], capture_output=True, check=True,
+                         env=dict(os.environ, LC_ALL="C.UTF-8")).stdout
+    parts = out.decode("utf-8").split("\0")
     return dict(zip(parts[0::2], parts[1::2]))
 
 

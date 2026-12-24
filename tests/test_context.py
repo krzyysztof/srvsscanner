@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lib.context import Context, run  # noqa: E402
+from lib.helpers import parse_date  # noqa: E402
 from lib.report import Report  # noqa: E402
 from lib.texts import Texts  # noqa: E402
 from tests.bashref import GNU, LANG_DIR, bash, fake_bin  # noqa: E402
@@ -100,7 +101,12 @@ class DatesTest(unittest.TestCase):
         for d in DATES:
             a, b = ctx.days_since(d), ctx.days_until(d)
             py.append(f"{'FAIL' if a is None else a} {'FAIL' if b is None else b}")
-        self.assertEqual(py, ref.decode().split("\0")[:-1])
+        ref = ref.decode().split("\0")[:-1]
+        # A form the sections never get is unknown; the Bash version gave it to date -d ("" was today's midnight)
+        want = [x if parse_date(d) is not None else "FAIL FAIL" for d, x in zip(DATES, ref)]
+        self.assertEqual(py, want)
+        for odd in ("", "  ", "b", "2020", "now", "tomorrow", "1 Jan 2020", "+1 day"):
+            self.assertIsNone(ctx.epoch(odd), odd)
 
     def test_file_age_as_bash(self):
         d = Path(tempfile.mkdtemp())

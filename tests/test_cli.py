@@ -162,6 +162,22 @@ dpkg-query() { cat "$S"; }
 done'''
 
 
+class OldPython(unittest.TestCase):
+    """On Python 3.6 or 3.7 (Ubuntu 18.04, Debian 10) the scanner says what it needs, instead of a SyntaxError."""
+
+    def test_parses_as_old_python(self):
+        import ast
+        ast.parse(PY.read_text(encoding="utf-8"), feature_version=(3, 6))
+
+    def test_says_it_needs_newer(self):
+        code = ("import sys, runpy; sys.version_info = (3, 7, 3, 'final', 0); sys.argv = [sys.argv[1], '--help']; "
+                "runpy.run_path(sys.argv[0], run_name='__main__')")
+        res = subprocess.run([sys.executable, "-I", "-c", code, str(PY)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(res.stdout, "")
+        self.assertIn("needs Python 3.8 or newer; this is Python 3.7", res.stderr)
+
+
 class Packages(unittest.TestCase):
     def python(self, data: bytes, os_id: str, version: str, name: str, has: bool, lang: str) -> bytes:
         r = Report(Texts(LANG_DIR, lang))
@@ -198,7 +214,8 @@ class Packages(unittest.TestCase):
                 (tmp / f"{i}.has").write_text("0" if has else "1")
                 (tmp / f"{i}.lang").write_text(lang)
                 cases.append((data, os_id, ver, name, has, lang))
-            refs = bash(APPX, *(str(tmp / str(i)) for i in range(len(files)))).split(b"\x1f")[:-1]
+            refs = bash(APPX, *(str(tmp / str(i)) for i in range(len(files))),
+                        python=lambda: b"".join(self.python(*c) + b"\x1f" for c in cases)).split(b"\x1f")[:-1]
         finally:
             shutil.rmtree(tmp)
         self.assertEqual(len(refs), len(cases))

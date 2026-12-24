@@ -332,6 +332,7 @@ M[note_git_untrusted]='„—” w kolumnach Data i Zmienione pliki: repozytoriu
 M[no_python]='pominięty (brak python3)'; M[read_error]='błąd odczytu'
 M[lock_counts]='produkcyjne: %s, deweloperskie: %s'
 M[lock_unsupported]='wykryty (format jeszcze nieobsługiwany)'
+M[lock_too_big]='nie odczytano: większy niż %s MiB'
 M[h3_env]='Pliki .env (uprawnienia, bez treści)'
 M[h3_keys]='Klucze prywatne (uprawnienia, bez treści)'
 M[f_git_dirty]='%s: %s plików zmienionych lokalnie (git pull --ff-only może stanąć)'
