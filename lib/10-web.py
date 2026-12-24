@@ -327,7 +327,7 @@ def section_web(r: Report, ctx: Context) -> None:
             continue
         c = cert_fields(ctx, f)
         cn, san, end = c["cn"], c["san"], c["end"]
-        d = ctx.days_until(end) if end else None   # not a certificate: no dates (date -d "" is today)
+        d = ctx.days_until(end) if end else None   # not a certificate: no dates
         days = "" if d is None else str(d)
         dom = echo(cn) + "".join(x.lstrip(" ") + "\n" for x in lines_of((san + "\n").replace(",", "\n")))
         ctx.domains += lines_of(dom)   # quoted in Bash: *.example.com is a name, not a glob
