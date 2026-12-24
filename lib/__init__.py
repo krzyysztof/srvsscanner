@@ -9,7 +9,7 @@ import importlib
 from types import ModuleType
 from typing import Callable
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 # The report's sections, in its order.
 SECTIONS = ["01-system", "02-updates", "03-software", "04-services", "05-network", "06-ssh", "07-accounts",

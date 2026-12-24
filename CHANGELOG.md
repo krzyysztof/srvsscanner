@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - Lockfiles (`composer.lock`, `package-lock.json`) and the `composer.json` / `package.json` beside them are read only
   when they are regular files, up to 32 MiB; a larger lockfile is listed as not read. A named pipe or a huge file in
